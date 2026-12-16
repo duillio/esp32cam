@@ -1,6 +1,6 @@
 {
   "name": "ESP32CAM TFT Edition",
-  "version": "v1.1.0",
+  "version": "v1.1.1",
   "new_install_prompt_erase": false,
   "builds": [
     {
@@ -19,7 +19,7 @@
           "offset": 61440
         },
         {
-          "path": "firmware/esp32cam-v1.1.0-tft-ota.bin",
+          "path": "firmware/esp32cam-v1.1.1-tft-ota.bin",
           "offset": 131072
         }
       ]
