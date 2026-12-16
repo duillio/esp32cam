@@ -103,6 +103,7 @@
       const target = btn.dataset.tab;
       $(`tab-${target}`).classList.add('active');
       if (target === 'gallery') loadGallery();
+      if (target === 'tft') loadTftConfig();
       if (target === 'monitor') { pollSystem(); runGpioDiagnostics(); }
       if (target === 'admin') loadLogs();
     });
@@ -469,8 +470,30 @@
       $('header-badge').textContent = d.camera.initialized ? `${d.camera.sensor}` : 'Câmera Offline';
       $('header-badge').className = `pill ${d.camera.initialized ? 'pill-ok' : 'pill-err'}`;
 
-      $('hud-fps').textContent = `${d.camera.fps_current.toFixed(1)} FPS`;
-      $('hud-lat').textContent = `${d.camera.last_frame_ms || 0} ms`;
+      $('hud-fps').textContent = `WEB ${d.camera.fps_current.toFixed(1)} FPS`;
+      if (d.tft) {
+        const tftLive = !!d.tft.streaming_camera;
+        $('tft-live-indicator').className = `live-pill ${tftLive ? 'online' : 'offline'}`;
+        $('tft-live-indicator').innerHTML = `<span class="dot"></span>${tftLive ? 'TFT LIVE' : (d.tft.initialized ? 'TFT READY' : 'TFT OFF')}`;
+        $('hud-tft-fps').textContent = `TFT ${(d.tft.fps_current || 0).toFixed(1)} FPS`;
+        $('hud-tft-lat').textContent = `Render ${(d.tft.render_ms || 0).toFixed(0)} ms`;
+        $('hud-tft-drop').textContent = `Drop ${d.tft.frames_dropped || 0}`;
+
+        const liveBtn = $('btn-tft-toggle-live');
+        if (liveBtn) {
+          liveBtn.disabled = !d.tft.supported;
+          liveBtn.textContent = tftLive ? 'Parar TFT' : 'Exibir no TFT';
+          liveBtn.className = tftLive ? 'btn btn-danger' : 'btn btn-accent';
+          liveBtn.dataset.active = tftLive ? '1' : '0';
+        }
+
+        $('mon-tft-state').textContent = d.tft.supported ? `${d.tft.controller} (${d.tft.initialized ? 'OK' : 'ERR'})` : 'Desabilitado (Standard)';
+        $('mon-tft-sub').textContent = d.tft.supported ? `${d.tft.spi_freq_mhz} MHz • ${d.tft.width}×${d.tft.height} • Modo: ${d.tft.mode}` : 'GPIO40 reservado p/ microSD';
+        $('mon-tft-fps').textContent = `${(d.tft.fps_avg || 0).toFixed(1)} / ${(d.tft.fps_min || 0).toFixed(1)} / ${(d.tft.fps_max || 0).toFixed(1)}`;
+        $('mon-tft-lat').textContent = `Decode: ${(d.tft.decode_ms || 0).toFixed(1)}ms • SPI: ${(d.tft.spi_ms || 0).toFixed(1)}ms`;
+        $('mon-tft-frames').textContent = `${d.tft.frames_rendered || 0} ok / ${d.tft.frames_dropped || 0} drop`;
+        $('mon-tft-dma').textContent = `DMA Livre: ${fmtBytes(d.tft.dma_free_bytes || 0)} • Erros: ${d.tft.comm_errors || 0}`;
+      }
 
       $('mon-cpu').textContent = `${d.cpu.model} (${d.cpu.cores}c)`;
       $('mon-cpu-sub').textContent = `${d.cpu.freq_mhz} MHz • Rev ${d.cpu.revision}`;
@@ -845,11 +868,97 @@
   $('btn-gpio-diag').onclick = runGpioDiagnostics;
 
   // --------------------------------------------------------------------------
+  // TFT Display Tab & Live Camera Integration (v1.1.0)
+  // --------------------------------------------------------------------------
+  async function loadTftConfig() {
+    try {
+      const c = await api('/api/tft/status');
+      const sup = !!c.supported;
+      $('tft-unsupported-banner').classList.toggle('hidden', sup);
+      $('tft-badge').textContent = !sup ? 'Standard (Sem TFT)' : (c.initialized ? `${c.controller} OK` : 'Erro Driver');
+      $('tft-badge').className = `pill ${!sup ? 'pill-warn' : (c.initialized ? 'pill-ok' : 'pill-err')}`;
+      if (!sup) return;
+
+      $('tft-controller').value = c.controller || 'ST7789';
+      $('tft-rotation').value = String(c.rotation ?? 90);
+      $('tft-fps').value = String(c.target_fps ?? 15);
+      $('tft-spi').value = String(c.spi_freq_mhz ?? 20);
+      $('tft-mode-select').value = c.mode || 'system_info';
+      $('tft-hmirror').checked = !!c.hmirror;
+      $('tft-vflip').checked = !!c.vflip;
+      $('tft-invert').checked = !!c.invert_colors;
+      $('tft-bgr').checked = !!c.bgr_order;
+      $('tft-fill').checked = !!c.fill_screen;
+    } catch (_) {}
+  }
+
+  $('btn-tft-toggle-live').onclick = async () => {
+    const active = $('btn-tft-toggle-live').dataset.active === '1';
+    try {
+      await api(active ? '/api/tft/stream/stop' : '/api/tft/stream/start', { method: 'POST' });
+      toast(active ? 'Transmissão no TFT interrompida' : 'Câmera exibindo no Display TFT!');
+      pollSystem();
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  };
+
+  $('btn-tft-enable').onclick = async () => { try { await api('/api/tft/enable', { method: 'POST' }); toast('Display TFT habilitado'); pollSystem(); } catch (e) { toast(e.message, 'err'); } };
+  $('btn-tft-disable').onclick = async () => { try { await api('/api/tft/disable', { method: 'POST' }); toast('Display TFT desabilitado'); pollSystem(); } catch (e) { toast(e.message, 'err'); } };
+  $('btn-tft-cam-start').onclick = async () => { try { await api('/api/tft/stream/start', { method: 'POST' }); toast('Câmera ao vivo iniciada no TFT'); pollSystem(); } catch (e) { toast(e.message, 'err'); } };
+  $('btn-tft-cam-stop').onclick = async () => { try { await api('/api/tft/stream/stop', { method: 'POST' }); toast('Câmera no TFT parada'); pollSystem(); } catch (e) { toast(e.message, 'err'); } };
+  $('btn-tft-clear').onclick = async () => { try { await api('/api/tft/mode', { method: 'POST', json: { mode: 'black' } }); toast('Tela limpa'); } catch (e) { toast(e.message, 'err'); } };
+  $('btn-tft-reset').onclick = async () => { try { await api('/api/tft/reset', { method: 'POST' }); toast('Controlador TFT reinicializado'); loadTftConfig(); } catch (e) { toast(e.message, 'err'); } };
+  $('btn-tft-mode-apply').onclick = async () => {
+    try {
+      await api('/api/tft/mode', { method: 'POST', json: { mode: $('tft-mode-select').value } });
+      toast('Modo do display atualizado');
+      pollSystem();
+    } catch (e) { toast(e.message, 'err'); }
+  };
+  $('btn-tft-cfg-save').onclick = async () => {
+    try {
+      await api('/api/tft/config', {
+        method: 'POST',
+        json: {
+          controller: $('tft-controller').value,
+          rotation: Number($('tft-rotation').value),
+          target_fps: Number($('tft-fps').value),
+          spi_freq_mhz: Number($('tft-spi').value),
+          hmirror: $('tft-hmirror').checked,
+          vflip: $('tft-vflip').checked,
+          invert_colors: $('tft-invert').checked,
+          bgr_order: $('tft-bgr').checked,
+          fill_screen: $('tft-fill').checked,
+        },
+      });
+      toast('Configurações do TFT salvas na NVS');
+      loadTftConfig();
+    } catch (e) { toast(e.message, 'err'); }
+  };
+
+  document.querySelectorAll('.tft-test-btn').forEach((btn) => {
+    btn.onclick = async () => {
+      const test = btn.dataset.test;
+      $('tft-test-output').textContent = `Executando teste "${test}" no display TFT...`;
+      try {
+        const res = await api('/api/tft/test', { method: 'POST', json: { test } });
+        $('tft-test-output').textContent = JSON.stringify(res, null, 2);
+        toast(res.ok ? `Teste "${test}" concluído` : `Falha no teste "${test}"`, res.ok ? 'ok' : 'err');
+      } catch (e) {
+        $('tft-test-output').textContent = `Erro: ${e.message}`;
+        toast(e.message, 'err');
+      }
+    };
+  });
+
+  // --------------------------------------------------------------------------
   // Bootstrap
   // --------------------------------------------------------------------------
   async function bootAuthenticated() {
     await loadCameraAndCapabilities();
     await pollSystem();
+    loadTftConfig();
     runGpioDiagnostics();
     clearInterval(state.pollTimer);
     state.pollTimer = setInterval(pollSystem, 2500);

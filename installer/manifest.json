@@ -1,8 +1,7 @@
 {
-  "name": "ESP32CAM",
-  "version": "v1.0.5",
-  "home_assistant_domain": "esphome",
-  "new_install_prompt_erase": true,
+  "name": "ESP32CAM TFT Edition",
+  "version": "v1.1.0",
+  "new_install_prompt_erase": false,
   "builds": [
     {
       "chipFamily": "ESP32-S3",
@@ -20,7 +19,7 @@
           "offset": 61440
         },
         {
-          "path": "firmware/firmware.bin",
+          "path": "firmware/esp32cam-v1.1.0-tft-ota.bin",
           "offset": 131072
         }
       ]

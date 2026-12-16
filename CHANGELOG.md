@@ -2,6 +2,22 @@
 
 Todas as mudanças notáveis do projeto **ESP32CAM** serão documentadas neste arquivo.
 
+## [v1.1.0] — 2026-12-16 — TFT Display Integration
+
+### Adicionado
+- **Suporte ao Display TFT SPI 2,4" (240×320):** driver oficial `esp_lcd` + SPI2 DMA com suporte a **ST7789** (padrão) e **ILI9341** (alternativo) na pinagem obrigatória (`CS=47, RST=40, DC=21, MOSI=41, SCLK=42`, sem MISO/touchscreen, LED em 3V3).
+- **Dois perfis de hardware com proteção `static_assert` para o conflito do GPIO 40:**
+  - `ESP32CAM TFT Edition` (padrão): TFT habilitado, microSD desabilitado.
+  - `ESP32CAM Standard`: microSD habilitado, TFT desabilitado.
+- **Gerenciador central de frames (`FrameHub`):** captura única da OV5640 compartilhada simultaneamente entre o streaming MJPEG Web e o Display TFT, com descarte de frames atrasados e armazenamento da última foto em PSRAM.
+- **Nova aba `Display TFT` na interface web** (Dark Mode offline) + botão destacado **Exibir no TFT** na aba **Live Camera** com métricas simultâneas WEB + TFT.
+- **8 modos de exibição no TFT:** Câmera ao vivo, Última foto, Info do Sistema, Info Wi-Fi, Relógio digital, Barras de cores, Tela preta e Identificação ESP32CAM + **Tela de Boot** completa.
+- **13 testes de diagnóstico do display** (`POST /api/tft/test`) e **11 novos endpoints REST** (`/api/tft/*`).
+- **WebFlash atualizado** com seleção de variante (`TFT Edition` vs `Standard`), manifestos dedicados e preservação do histórico de versões.
+
+### Corrigido
+- Removida chamada automática de `esp_camera_af_init()` no boot para evitar tela preta em módulos OV5640 de foco fixo (autofoco mantido sob demanda no botão **Focar (AF)**).
+
 ## [v1.0.5] — 2026-12-16
 
 ### Adicionado & Corrigido

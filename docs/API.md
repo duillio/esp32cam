@@ -38,6 +38,18 @@ Todas as rotas administrativas e de mídia são protegidas por autenticação.
 | `POST` | `/api/led` | Sim | Controla LED RGB WS2812 (`enabled`, `mode`, `r`, `g`, `b`, `brightness`) |
 | `GET` | `/api/config/export` | Sim | Exporta JSON de configuração **sem credenciais** |
 | `POST` | `/api/config/import` | Sim | Importa JSON de configuração |
+| `GET` | `/api/gpio/diagnostics` | Não | Diagnóstico completo de todos os 49 GPIOs (`0..48`) |
+| `GET` | `/api/tft/status` | Não | Status atual do Display TFT |
+| `POST` | `/api/tft/enable` | Não | Habilita renderização no TFT |
+| `POST` | `/api/tft/disable` | Não | Desabilita renderização no TFT |
+| `POST` | `/api/tft/stream/start` | Não | Inicia câmera ao vivo no TFT (via `FrameHub`) |
+| `POST` | `/api/tft/stream/stop` | Não | Para câmera ao vivo no TFT |
+| `GET` | `/api/tft/config` | Não | Consulta configurações do TFT |
+| `POST` | `/api/tft/config` | Não | Altera controlador, rotação, FPS, SPI, espelhamento, cores |
+| `POST` | `/api/tft/mode` | Não | Altera modo de exibição (`live`, `last_photo`, `system_info`, `wifi_info`, `clock`, `color_bars`, `black`, `identity`) |
+| `POST` | `/api/tft/test` | Não | Executa um dos 13 testes de diagnóstico no TFT |
+| `POST` | `/api/tft/reset` | Não | Reinicializa o controlador TFT |
+| `GET` | `/api/tft/metrics` | Não | Métricas de FPS, decode/SPI ms, frames e DMA livre |
 
 ---
 

@@ -3,6 +3,8 @@
 #include "led_manager.h"
 #include "security_manager.h"
 #include "camera_manager.h"
+#include "frame_hub.h"
+#include "tft_manager.h"
 #include "storage_manager.h"
 #include "wifi_manager.h"
 #include "system_monitor.h"
@@ -45,7 +47,11 @@ static void print_boot_summary() {
     ESP_LOGI(TAG, "  Camera      : %s | Sensor: %s (PID=0x%04X)",
              cam.initialized ? "OK" : "FAILED", cam.sensor_name, cam.sensor_pid);
     ESP_LOGI(TAG, "  microSD     : %s (CLK=%d CMD=%d D0=%d)",
-             sd.mounted ? "MOUNTED" : "NOT PRESENT", SD_PIN_CLK, SD_PIN_CMD, SD_PIN_DATA0);
+             sd.mounted ? "MOUNTED" : (FEATURE_SDMMC_ENABLED ? "NOT PRESENT" : "DISABLED (TFT PROFILE)"),
+             SD_PIN_CLK, SD_PIN_CMD, SD_PIN_DATA0);
+    ESP_LOGI(TAG, "  TFT Display : %s (CS=%d RST=%d DC=%d MOSI=%d SCLK=%d)",
+             TftManager::is_initialized() ? "READY" : (FEATURE_TFT_ENABLED ? "FAILED" : "DISABLED (STANDARD)"),
+             TFT_PIN_CS, TFT_PIN_RST, TFT_PIN_DC, TFT_PIN_MOSI, TFT_PIN_SCLK);
     ESP_LOGI(TAG, "  LED WS2812  : GPIO %d", LED_RGB_GPIO);
     ESP_LOGI(TAG, "  Wi-Fi STA   : %s | SSID: %s | IP: %s",
              wifi.sta_connected ? "CONNECTED" : "DISCONNECTED",
@@ -83,18 +89,30 @@ extern "C" void app_main(void) {
     // 5. OV5640 Camera initialization (PSRAM + JPEG + 20 MHz XCLK)
     CameraManager::init();
 
-    // 6. microSD 1-bit SDMMC storage (graceful if no card inserted)
+    // 5b. Central FrameHub (single capture shared between Web MJPEG & TFT)
+    FrameHub::init();
+
+    // 5c. TFT SPI Display (Profile TFT only; GPIO40 exclusive with microSD)
+    TftManager::init();
+    TftManager::show_boot_screen();
+
+    // 6. microSD 1-bit SDMMC storage (Profile Standard only)
     StorageManager::init();
 
     // 7. Wi-Fi (STA or ESP32CAM-SETUP Captive Portal AP + mDNS + SNTP)
     WifiManager::init();
 
-    // 8. HTTP Server (embedded gzipped UI + async MJPEG /stream + REST API)
+    // 8. HTTP Server (embedded gzipped UI + Port 81 MJPEG /stream + REST API)
     WebServer::start();
 
     // 9. Confirm OTA boot health (cancel automatic rollback if running new OTA image)
     OtaManager::mark_boot_valid();
 
-    // 10. Print structured boot report over Serial (115200 bps)
+    // 10. Update TFT boot screen with IP & transition to saved display mode
+    TftManager::show_boot_screen();
+    vTaskDelay(pdMS_TO_TICKS(1800));
+    TftManager::start_saved_mode();
+
+    // 11. Print structured boot report over Serial (115200 bps)
     print_boot_summary();
 }
