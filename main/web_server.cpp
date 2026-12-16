@@ -2,8 +2,10 @@
 #include "api_server.h"
 #include "board_config.h"
 #include "camera_manager.h"
+#include "frame_hub.h"
 #include "security_manager.h"
 #include "wifi_manager.h"
+#include "esp_heap_caps.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -106,8 +108,18 @@ static esp_err_t mjpeg_stream_handler(httpd_req_t *req) {
     }
 
     CameraManager::stream_client_enter();
+    FrameHub::web_consumer_enter();
     ESP_LOGI(TAG, "MJPEG stream client connected on port %u (active=%d)",
              STREAM_SERVER_PORT, CameraManager::get_stream_client_count());
+
+    static constexpr size_t WEB_JPG_BUF_SZ = 256 * 1024;
+    uint8_t *jpg_buf = static_cast<uint8_t *>(heap_caps_malloc(WEB_JPG_BUF_SZ, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!jpg_buf) {
+        FrameHub::web_consumer_exit();
+        CameraManager::stream_client_exit();
+        httpd_resp_set_status(req, "500 Internal Server Error");
+        return httpd_resp_sendstr(req, "{\"error\":\"Out of PSRAM\"}");
+    }
 
     esp_err_t res = httpd_resp_set_type(req, STREAM_CONTENT_TYPE);
     if (res == ESP_OK) {
@@ -118,48 +130,30 @@ static esp_err_t mjpeg_stream_handler(httpd_req_t *req) {
     }
 
     char part_hdr[128];
-    int64_t last_frame_us = esp_timer_get_time();
+    uint32_t last_seq = 0;
 
     while (res == ESP_OK && s_stream_server != nullptr) {
-        camera_fb_t *fb = CameraManager::capture_frame();
-        if (!fb) {
-            vTaskDelay(pdMS_TO_TICKS(30));
+        size_t jpg_len = 0;
+        uint16_t fw = 0, fh = 0;
+        int64_t fts = 0;
+        if (!FrameHub::wait_next_frame(last_seq, jpg_buf, WEB_JPG_BUF_SZ, jpg_len, fw, fh, fts, 500)) {
             continue;
         }
 
-        // Validate JPEG SOI marker (0xFF 0xD8) to avoid corrupting browser MJPEG decoder
-        if (fb->len < 4 || fb->buf[0] != 0xFF || fb->buf[1] != 0xD8) {
-            CameraManager::return_fb(fb);
-            vTaskDelay(pdMS_TO_TICKS(10));
-            continue;
-        }
-
-        int64_t now_us = esp_timer_get_time();
         int hlen = snprintf(part_hdr, sizeof(part_hdr), STREAM_PART_FMT,
-                            (unsigned)fb->len, (long long)(now_us / 1000));
+                            (unsigned)jpg_len, (long long)(fts / 1000));
 
         res = httpd_resp_send_chunk(req, STREAM_BOUNDARY, strlen(STREAM_BOUNDARY));
         if (res == ESP_OK) {
             res = httpd_resp_send_chunk(req, part_hdr, hlen);
         }
         if (res == ESP_OK) {
-            res = httpd_resp_send_chunk(req, reinterpret_cast<const char *>(fb->buf), fb->len);
+            res = httpd_resp_send_chunk(req, reinterpret_cast<const char *>(jpg_buf), jpg_len);
         }
-
-        CameraManager::return_fb(fb);
-
-        if (res != ESP_OK) {
-            break;
-        }
-
-        int64_t dt_us = now_us - last_frame_us;
-        last_frame_us = now_us;
-        if (dt_us > 0) {
-            CameraManager::record_stream_frame(dt_us);
-        }
-        vTaskDelay(pdMS_TO_TICKS(5));
     }
 
+    free(jpg_buf);
+    FrameHub::web_consumer_exit();
     CameraManager::stream_client_exit();
     ESP_LOGI(TAG, "MJPEG stream client disconnected (active=%d)", CameraManager::get_stream_client_count());
     return res;
@@ -172,7 +166,7 @@ esp_err_t start() {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port      = HTTP_SERVER_PORT;
     config.ctrl_port        = 32768;
-    config.max_uri_handlers = 36;
+    config.max_uri_handlers = 56;
     config.max_open_sockets = 8;
     config.stack_size       = 8192;
     config.core_id          = 0;

@@ -1,0 +1,19 @@
+menu "ESP32CAM Hardware Profile"
+
+    choice ESP32CAM_HW_PROFILE
+        prompt "Select ESP32CAM Hardware Profile"
+        default ESP32CAM_PROFILE_TFT
+        help
+            GPIO40 is physically shared between the onboard microSD DATA0
+            and the external 2.4" SPI TFT RESET pin.
+            Select TFT Edition when the TFT display is wired (microSD disabled),
+            or Standard Edition when using onboard microSD without TFT.
+
+        config ESP32CAM_PROFILE_TFT
+            bool "ESP32CAM TFT Edition (OV5640 + 2.4\" SPI TFT, microSD disabled)"
+
+        config ESP32CAM_PROFILE_STANDARD
+            bool "ESP32CAM Standard Edition (OV5640 + microSD, TFT disabled)"
+    endchoice
+
+endmenu

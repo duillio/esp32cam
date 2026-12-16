@@ -1,6 +1,8 @@
 #include "api_server.h"
 #include "board_config.h"
 #include "camera_manager.h"
+#include "frame_hub.h"
+#include "tft_manager.h"
 #include "gpio_diagnostics.h"
 #include "storage_manager.h"
 #include "wifi_manager.h"
@@ -296,6 +298,8 @@ static esp_err_t get_capture(httpd_req_t *req) {
         return send_error(req, "500 Internal Server Error", "Failed to capture JPEG frame");
     }
 
+    FrameHub::store_last_photo(jpg, len);
+
     httpd_resp_set_type(req, "image/jpeg");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     char dl[8] = {};
@@ -319,6 +323,10 @@ static esp_err_t get_api_status(httpd_req_t *req) {
     cJSON *root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "app", APP_NAME);
     cJSON_AddStringToObject(root, "version", APP_VERSION);
+    cJSON_AddStringToObject(root, "variant", APP_VARIANT_ID);
+    cJSON_AddStringToObject(root, "variant_name", APP_VARIANT_NAME);
+    cJSON_AddBoolToObject(root, "tft_supported", TftManager::is_supported());
+    cJSON_AddBoolToObject(root, "tft_streaming", TftManager::is_streaming_camera());
     cJSON_AddBoolToObject(root, "authenticated", auth.authenticated);
     cJSON_AddBoolToObject(root, "ap_active", wifi.ap_active);
     cJSON_AddBoolToObject(root, "sta_connected", wifi.sta_connected);
@@ -352,9 +360,13 @@ static esp_err_t get_api_system(httpd_req_t *req) {
     auto net  = WifiManager::get_config_redacted();
     auto sd   = StorageManager::get_info();
     auto led  = LedManager::get_state();
+    auto tftm = TftManager::get_metrics();
+    auto tftc = TftManager::get_config();
 
     cJSON *root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "app", APP_NAME);
+    cJSON_AddStringToObject(root, "variant", APP_VARIANT_ID);
+    cJSON_AddStringToObject(root, "variant_name", APP_VARIANT_NAME);
     cJSON_AddStringToObject(root, "board", APP_BOARD_NAME);
     cJSON_AddStringToObject(root, "repo_url", APP_REPO_URL);
     cJSON_AddStringToObject(root, "fw_version", sys.fw_version.c_str());
@@ -430,6 +442,30 @@ static esp_err_t get_api_system(httpd_req_t *req) {
     cJSON_AddNumberToObject(jled, "b", led.b);
     cJSON_AddNumberToObject(jled, "brightness", led.brightness);
     cJSON_AddItemToObject(root, "led", jled);
+
+    cJSON *jtft = cJSON_CreateObject();
+    cJSON_AddBoolToObject(jtft, "supported", tftm.supported);
+    cJSON_AddBoolToObject(jtft, "initialized", tftm.initialized);
+    cJSON_AddBoolToObject(jtft, "enabled", tftc.enabled);
+    cJSON_AddBoolToObject(jtft, "rendering", tftm.rendering);
+    cJSON_AddBoolToObject(jtft, "streaming_camera", tftm.streaming_camera);
+    cJSON_AddStringToObject(jtft, "controller", TftManager::controller_to_string(tftc.controller));
+    cJSON_AddStringToObject(jtft, "mode", TftManager::mode_to_string(tftc.mode));
+    cJSON_AddNumberToObject(jtft, "spi_freq_mhz", tftc.spi_freq_mhz);
+    cJSON_AddNumberToObject(jtft, "width", tftm.width);
+    cJSON_AddNumberToObject(jtft, "height", tftm.height);
+    cJSON_AddNumberToObject(jtft, "fps_current", tftm.fps_current);
+    cJSON_AddNumberToObject(jtft, "fps_avg", tftm.fps_avg);
+    cJSON_AddNumberToObject(jtft, "fps_min", tftm.fps_min);
+    cJSON_AddNumberToObject(jtft, "fps_max", tftm.fps_max);
+    cJSON_AddNumberToObject(jtft, "decode_ms", tftm.decode_ms);
+    cJSON_AddNumberToObject(jtft, "spi_ms", tftm.spi_ms);
+    cJSON_AddNumberToObject(jtft, "render_ms", tftm.render_ms);
+    cJSON_AddNumberToObject(jtft, "frames_rendered", (double)tftm.frames_rendered);
+    cJSON_AddNumberToObject(jtft, "frames_dropped", (double)tftm.frames_dropped);
+    cJSON_AddNumberToObject(jtft, "comm_errors", tftm.comm_errors);
+    cJSON_AddNumberToObject(jtft, "dma_free_bytes", (double)tftm.dma_free_bytes);
+    cJSON_AddItemToObject(root, "tft", jtft);
 
     return send_json(req, "200 OK", root);
 }
@@ -647,6 +683,7 @@ static esp_err_t post_api_gallery_capture(httpd_req_t *req) {
     }
 
     std::string fname;
+    FrameHub::store_last_photo(jpg, len);
     err = StorageManager::save_photo(jpg, len, fname);
     free(jpg);
     if (err != ESP_OK) {
@@ -786,6 +823,7 @@ static esp_err_t post_api_reset(httpd_req_t *req) {
 
     ESP_LOGW(TAG, "Factory reset requested via REST API");
     CameraManager::factory_reset();
+    TftManager::factory_reset();
     WifiManager::factory_reset();
     SecurityManager::factory_reset();
 
@@ -863,6 +901,10 @@ static esp_err_t get_api_config_export(httpd_req_t *req) {
     cJSON *root = cJSON_CreateObject();
     cJSON_AddStringToObject(root, "app", APP_NAME);
     cJSON_AddStringToObject(root, "version", APP_VERSION);
+    cJSON_AddStringToObject(root, "variant", APP_VARIANT_ID);
+    cJSON_AddStringToObject(root, "variant_name", APP_VARIANT_NAME);
+    cJSON_AddBoolToObject(root, "tft_supported", TftManager::is_supported());
+    cJSON_AddBoolToObject(root, "tft_streaming", TftManager::is_streaming_camera());
     cJSON_AddItemToObject(root, "camera", camera_settings_to_json(CameraManager::get_settings()));
 
     cJSON *jn = cJSON_CreateObject();
@@ -927,6 +969,194 @@ static esp_err_t post_api_config_import(httpd_req_t *req) {
     return send_json(req, "200 OK", resp);
 }
 
+// ----------------------------------------------------------------------------
+// TFT Display Endpoints (v1.1.0)
+// ----------------------------------------------------------------------------
+static cJSON *tft_config_to_json(const TftManager::TftConfig &c) {
+    cJSON *j = cJSON_CreateObject();
+    cJSON_AddBoolToObject(j, "supported", TftManager::is_supported());
+    cJSON_AddBoolToObject(j, "enabled", c.enabled);
+    cJSON_AddStringToObject(j, "controller", TftManager::controller_to_string(c.controller));
+    cJSON_AddStringToObject(j, "mode", TftManager::mode_to_string(c.mode));
+    cJSON_AddNumberToObject(j, "rotation", c.rotation);
+    cJSON_AddBoolToObject(j, "hmirror", c.hmirror);
+    cJSON_AddBoolToObject(j, "vflip", c.vflip);
+    cJSON_AddBoolToObject(j, "invert_colors", c.invert_colors);
+    cJSON_AddBoolToObject(j, "bgr_order", c.bgr_order);
+    cJSON_AddBoolToObject(j, "fill_screen", c.fill_screen);
+    cJSON_AddNumberToObject(j, "target_fps", c.target_fps);
+    cJSON_AddNumberToObject(j, "spi_freq_mhz", c.spi_freq_mhz);
+    cJSON_AddBoolToObject(j, "auto_start", c.auto_start);
+    return j;
+}
+
+static esp_err_t get_api_tft_status(httpd_req_t *req) {
+    SecurityManager::AuthResult auth;
+    if (!require_auth(req, auth, false)) return ESP_OK;
+    auto c = TftManager::get_config();
+    auto m = TftManager::get_metrics();
+    cJSON *j = tft_config_to_json(c);
+    cJSON_AddBoolToObject(j, "initialized", m.initialized);
+    cJSON_AddBoolToObject(j, "rendering", m.rendering);
+    cJSON_AddBoolToObject(j, "streaming_camera", m.streaming_camera);
+    cJSON_AddNumberToObject(j, "width", m.width);
+    cJSON_AddNumberToObject(j, "height", m.height);
+    cJSON_AddNumberToObject(j, "fps_current", m.fps_current);
+    cJSON_AddBoolToObject(j, "miso_connected", false);
+    return send_json(req, "200 OK", j);
+}
+
+static esp_err_t get_api_tft_metrics(httpd_req_t *req) {
+    SecurityManager::AuthResult auth;
+    if (!require_auth(req, auth, false)) return ESP_OK;
+    auto m = TftManager::get_metrics();
+    auto c = TftManager::get_config();
+    cJSON *j = cJSON_CreateObject();
+    cJSON_AddBoolToObject(j, "supported", m.supported);
+    cJSON_AddBoolToObject(j, "initialized", m.initialized);
+    cJSON_AddBoolToObject(j, "rendering", m.rendering);
+    cJSON_AddBoolToObject(j, "streaming_camera", m.streaming_camera);
+    cJSON_AddStringToObject(j, "controller", TftManager::controller_to_string(c.controller));
+    cJSON_AddNumberToObject(j, "spi_freq_mhz", c.spi_freq_mhz);
+    cJSON_AddNumberToObject(j, "width", m.width);
+    cJSON_AddNumberToObject(j, "height", m.height);
+    cJSON_AddNumberToObject(j, "fps_current", m.fps_current);
+    cJSON_AddNumberToObject(j, "fps_avg", m.fps_avg);
+    cJSON_AddNumberToObject(j, "fps_min", m.fps_min);
+    cJSON_AddNumberToObject(j, "fps_max", m.fps_max);
+    cJSON_AddNumberToObject(j, "decode_ms", m.decode_ms);
+    cJSON_AddNumberToObject(j, "spi_ms", m.spi_ms);
+    cJSON_AddNumberToObject(j, "render_ms", m.render_ms);
+    cJSON_AddNumberToObject(j, "frames_rendered", (double)m.frames_rendered);
+    cJSON_AddNumberToObject(j, "frames_dropped", (double)m.frames_dropped);
+    cJSON_AddNumberToObject(j, "comm_errors", m.comm_errors);
+    cJSON_AddNumberToObject(j, "dma_free_bytes", (double)m.dma_free_bytes);
+    return send_json(req, "200 OK", j);
+}
+
+static esp_err_t post_api_tft_enable(httpd_req_t *req) {
+    SecurityManager::AuthResult auth;
+    if (!require_auth(req, auth, true)) return ESP_OK;
+    if (!TftManager::is_supported()) return send_error(req, "400 Bad Request", "TFT disabled in Standard profile");
+    TftManager::set_enabled(true, true);
+    return send_json(req, "200 OK", tft_config_to_json(TftManager::get_config()));
+}
+
+static esp_err_t post_api_tft_disable(httpd_req_t *req) {
+    SecurityManager::AuthResult auth;
+    if (!require_auth(req, auth, true)) return ESP_OK;
+    if (!TftManager::is_supported()) return send_error(req, "400 Bad Request", "TFT disabled in Standard profile");
+    TftManager::set_enabled(false, true);
+    return send_json(req, "200 OK", tft_config_to_json(TftManager::get_config()));
+}
+
+static esp_err_t post_api_tft_stream_start(httpd_req_t *req) {
+    SecurityManager::AuthResult auth;
+    if (!require_auth(req, auth, true)) return ESP_OK;
+    if (!TftManager::is_supported()) return send_error(req, "400 Bad Request", "TFT disabled in Standard profile");
+    TftManager::start_camera_stream();
+    return send_json(req, "200 OK", tft_config_to_json(TftManager::get_config()));
+}
+
+static esp_err_t post_api_tft_stream_stop(httpd_req_t *req) {
+    SecurityManager::AuthResult auth;
+    if (!require_auth(req, auth, true)) return ESP_OK;
+    if (!TftManager::is_supported()) return send_error(req, "400 Bad Request", "TFT disabled in Standard profile");
+    TftManager::stop_camera_stream();
+    return send_json(req, "200 OK", tft_config_to_json(TftManager::get_config()));
+}
+
+static esp_err_t get_api_tft_config(httpd_req_t *req) {
+    SecurityManager::AuthResult auth;
+    if (!require_auth(req, auth, false)) return ESP_OK;
+    return send_json(req, "200 OK", tft_config_to_json(TftManager::get_config()));
+}
+
+static esp_err_t post_api_tft_config(httpd_req_t *req) {
+    SecurityManager::AuthResult auth;
+    if (!require_auth(req, auth, true)) return ESP_OK;
+    if (!TftManager::is_supported()) return send_error(req, "400 Bad Request", "TFT disabled in Standard profile");
+    cJSON *body = read_json_body(req, 1024);
+    if (!body) return send_error(req, "400 Bad Request", "Invalid JSON");
+
+    auto cfg = TftManager::get_config();
+    auto get_b = [&](const char *k, bool &dst) {
+        cJSON *v = cJSON_GetObjectItem(body, k);
+        if (cJSON_IsBool(v)) dst = cJSON_IsTrue(v);
+    };
+    get_b("enabled", cfg.enabled);
+    get_b("hmirror", cfg.hmirror);
+    get_b("vflip", cfg.vflip);
+    get_b("invert_colors", cfg.invert_colors);
+    get_b("bgr_order", cfg.bgr_order);
+    get_b("fill_screen", cfg.fill_screen);
+    get_b("auto_start", cfg.auto_start);
+
+    cJSON *rot = cJSON_GetObjectItem(body, "rotation");
+    if (cJSON_IsNumber(rot)) cfg.rotation = (uint16_t)rot->valueint;
+    cJSON *fps = cJSON_GetObjectItem(body, "target_fps");
+    if (cJSON_IsNumber(fps)) cfg.target_fps = (uint8_t)fps->valueint;
+    cJSON *spi = cJSON_GetObjectItem(body, "spi_freq_mhz");
+    if (cJSON_IsNumber(spi)) cfg.spi_freq_mhz = (uint8_t)spi->valueint;
+
+    cJSON *ctrl = cJSON_GetObjectItem(body, "controller");
+    if (cJSON_IsString(ctrl)) TftManager::controller_from_string(ctrl->valuestring, cfg.controller);
+    cJSON *mode = cJSON_GetObjectItem(body, "mode");
+    if (cJSON_IsString(mode)) TftManager::mode_from_string(mode->valuestring, cfg.mode);
+
+    cJSON_Delete(body);
+    TftManager::apply_config(cfg, true);
+    return send_json(req, "200 OK", tft_config_to_json(TftManager::get_config()));
+}
+
+static esp_err_t post_api_tft_mode(httpd_req_t *req) {
+    SecurityManager::AuthResult auth;
+    if (!require_auth(req, auth, true)) return ESP_OK;
+    if (!TftManager::is_supported()) return send_error(req, "400 Bad Request", "TFT disabled in Standard profile");
+    cJSON *body = read_json_body(req, 512);
+    if (!body) return send_error(req, "400 Bad Request", "Invalid JSON");
+    cJSON *m = cJSON_GetObjectItem(body, "mode");
+    TftManager::DisplayMode parsed;
+    if (!cJSON_IsString(m) || !TftManager::mode_from_string(m->valuestring, parsed)) {
+        cJSON_Delete(body);
+        return send_error(req, "400 Bad Request", "Invalid display mode");
+    }
+    cJSON_Delete(body);
+    TftManager::set_mode(parsed, true);
+    return send_json(req, "200 OK", tft_config_to_json(TftManager::get_config()));
+}
+
+static esp_err_t post_api_tft_test(httpd_req_t *req) {
+    SecurityManager::AuthResult auth;
+    if (!require_auth(req, auth, true)) return ESP_OK;
+    if (!TftManager::is_supported()) return send_error(req, "400 Bad Request", "TFT disabled in Standard profile");
+    cJSON *body = read_json_body(req, 512);
+    if (!body) return send_error(req, "400 Bad Request", "Invalid JSON");
+    cJSON *t = cJSON_GetObjectItem(body, "test");
+    if (!cJSON_IsString(t)) {
+        cJSON_Delete(body);
+        return send_error(req, "400 Bad Request", "Missing test name");
+    }
+    std::string test_name = t->valuestring;
+    cJSON_Delete(body);
+
+    std::string res = TftManager::run_test_json(test_name.c_str());
+    httpd_resp_set_type(req, "application/json; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_sendstr(req, res.c_str());
+}
+
+static esp_err_t post_api_tft_reset(httpd_req_t *req) {
+    SecurityManager::AuthResult auth;
+    if (!require_auth(req, auth, true)) return ESP_OK;
+    if (!TftManager::is_supported()) return send_error(req, "400 Bad Request", "TFT disabled in Standard profile");
+    esp_err_t err = TftManager::reset_display();
+    cJSON *resp = cJSON_CreateObject();
+    cJSON_AddBoolToObject(resp, "ok", err == ESP_OK);
+    cJSON_AddStringToObject(resp, "message", err == ESP_OK ? "TFT reinitialized" : "TFT reset failed");
+    return send_json(req, err == ESP_OK ? "200 OK" : "500 Internal Server Error", resp);
+}
+
 void register_endpoints(httpd_handle_t server) {
     const httpd_uri_t routes[] = {
         {"/capture",                 HTTP_GET,    get_capture,                 nullptr},
@@ -954,6 +1184,17 @@ void register_endpoints(httpd_handle_t server) {
         {"/api/led",                 HTTP_POST,   post_api_led,                nullptr},
         {"/api/config/export",       HTTP_GET,    get_api_config_export,       nullptr},
         {"/api/config/import",       HTTP_POST,   post_api_config_import,      nullptr},
+        {"/api/tft/status",          HTTP_GET,    get_api_tft_status,          nullptr},
+        {"/api/tft/enable",          HTTP_POST,   post_api_tft_enable,         nullptr},
+        {"/api/tft/disable",         HTTP_POST,   post_api_tft_disable,        nullptr},
+        {"/api/tft/stream/start",    HTTP_POST,   post_api_tft_stream_start,   nullptr},
+        {"/api/tft/stream/stop",     HTTP_POST,   post_api_tft_stream_stop,    nullptr},
+        {"/api/tft/config",          HTTP_GET,    get_api_tft_config,          nullptr},
+        {"/api/tft/config",          HTTP_POST,   post_api_tft_config,         nullptr},
+        {"/api/tft/mode",            HTTP_POST,   post_api_tft_mode,           nullptr},
+        {"/api/tft/test",            HTTP_POST,   post_api_tft_test,           nullptr},
+        {"/api/tft/reset",           HTTP_POST,   post_api_tft_reset,          nullptr},
+        {"/api/tft/metrics",         HTTP_GET,    get_api_tft_metrics,         nullptr},
     };
     for (const auto &r : routes) {
         httpd_register_uri_handler(server, &r);

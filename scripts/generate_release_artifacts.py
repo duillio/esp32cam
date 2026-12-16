@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-Generate release firmware binaries, merged flash image, SHA256SUMS.txt,
-and WebFlash manifest.json directly from real ESP-IDF build/flasher_args.json offsets.
+Generate dual-variant (TFT + Standard) or single-variant release firmware binaries,
+merged flash images, SHA256SUMS.txt, and ESP Web Tools manifest(s) directly from
+real ESP-IDF build/flasher_args.json offsets.
 """
 import hashlib
 import json
@@ -10,6 +11,7 @@ import shutil
 import subprocess
 import sys
 
+
 def sha256_file(path: str) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -17,89 +19,60 @@ def sha256_file(path: str) -> str:
             h.update(chunk)
     return h.hexdigest()
 
-def main() -> int:
-    if len(sys.argv) < 4:
-        print("Usage: generate_release_artifacts.py <build_dir> <out_dir> <version> [manifest_out]", file=sys.stderr)
-        return 2
 
-    build_dir = os.path.abspath(sys.argv[1])
-    out_dir = os.path.abspath(sys.argv[2])
-    version = sys.argv[3]
-    manifest_out = os.path.abspath(sys.argv[4]) if len(sys.argv) > 4 else os.path.join(out_dir, "manifest.json")
-
+def build_variant(build_dir: str, out_dir: str, version: str, variant: str, manifest_out: str) -> list[str]:
     flasher_args_path = os.path.join(build_dir, "flasher_args.json")
     if not os.path.isfile(flasher_args_path):
-        print(f"ERROR: flasher_args.json not found in {build_dir}", file=sys.stderr)
-        return 1
+        raise FileNotFoundError(f"flasher_args.json not found in {build_dir}")
 
     with open(flasher_args_path, "r", encoding="utf-8") as f:
         fa = json.load(f)
 
     os.makedirs(out_dir, exist_ok=True)
     flash_files = fa.get("flash_files", {})
-    if not flash_files:
-        print("ERROR: No flash_files entries in flasher_args.json", file=sys.stderr)
-        return 1
-
-    # Copy individual component binaries and collect exact real offsets
     parts = []
-    merge_cmd_pairs = []
-    copied_files = []
+    merge_pairs = []
+    produced = []
 
     for offset_hex, rel_path in sorted(flash_files.items(), key=lambda kv: int(kv[0], 16)):
         src = os.path.join(build_dir, rel_path)
         if not os.path.isfile(src):
-            print(f"ERROR: Missing build binary {src}", file=sys.stderr)
-            return 1
+            raise FileNotFoundError(f"Missing binary {src}")
         base = os.path.basename(rel_path)
-        # Rename main app binary to firmware.bin for clarity while preserving esp32cam.bin
-        dst_name = "firmware.bin" if base == "esp32cam.bin" else base
+        if base == "esp32cam.bin":
+            dst_name = f"esp32cam-{version}-{variant}-ota.bin"
+        else:
+            dst_name = base
         dst = os.path.join(out_dir, dst_name)
         shutil.copy2(src, dst)
-        copied_files.append(dst_name)
-        offset_int = int(offset_hex, 16)
-        parts.append({"path": f"firmware/{dst_name}", "offset": offset_int})
-        merge_cmd_pairs.extend([offset_hex, dst])
+        produced.append(dst_name)
+        parts.append({"path": f"firmware/{dst_name}", "offset": int(offset_hex, 16)})
+        merge_pairs.extend([offset_hex, dst])
 
-    # Generate merged full flash image at 0x0 using esptool
-    merged_name = f"esp32cam-{version}-merged.bin"
+    merged_name = f"esp32cam-{version}-{variant}-merged.bin"
     merged_path = os.path.join(out_dir, merged_name)
-    flash_settings = fa.get("flash_settings", {})
-    flash_mode = flash_settings.get("flash_mode", "qio")
-    flash_freq = flash_settings.get("flash_freq", "80m")
-    flash_size = flash_settings.get("flash_size", "16MB")
-
-    esptool_cmd = [
+    fs = fa.get("flash_settings", {})
+    cmd = [
         sys.executable, "-m", "esptool",
         "--chip", "esp32s3",
-        "merge_bin",
+        "merge-bin",
         "-o", merged_path,
-        "--flash_mode", flash_mode,
-        "--flash_freq", flash_freq,
-        "--flash_size", flash_size,
-    ] + merge_cmd_pairs
+        "--flash-mode", fs.get("flash_mode", "dio"),
+        "--flash-freq", fs.get("flash_freq", "80m"),
+        "--flash-size", fs.get("flash_size", "16MB"),
+    ] + merge_pairs
+    subprocess.run(cmd, check=True)
+    produced.append(merged_name)
 
-    print("Running:", " ".join(esptool_cmd))
-    subprocess.run(esptool_cmd, check=True)
-    copied_files.append(merged_name)
+    if variant == "tft":
+        shutil.copy2(merged_path, os.path.join(out_dir, "esp32cam-merged.bin"))
+        shutil.copy2(os.path.join(out_dir, f"esp32cam-{version}-tft-ota.bin"), os.path.join(out_dir, "firmware.bin"))
 
-    # Also copy merged image as fixed filename for WebFlash / latest link
-    latest_merged = os.path.join(out_dir, "esp32cam-merged.bin")
-    shutil.copy2(merged_path, latest_merged)
-
-    # Generate SHA256SUMS.txt
-    sums_path = os.path.join(out_dir, "SHA256SUMS.txt")
-    with open(sums_path, "w", encoding="utf-8") as sf:
-        for fname in sorted(set(copied_files)):
-            fpath = os.path.join(out_dir, fname)
-            sf.write(f"{sha256_file(fpath)}  {fname}\n")
-
-    # Generate ESP Web Tools manifest.json using REAL offsets from flasher_args.json
+    label = "ESP32CAM TFT Edition" if variant == "tft" else "ESP32CAM Standard"
     manifest = {
-        "name": "ESP32CAM",
+        "name": label,
         "version": version,
-        "home_assistant_domain": "esphome",
-        "new_install_prompt_erase": True,
+        "new_install_prompt_erase": False,
         "builds": [
             {
                 "chipFamily": "ESP32-S3",
@@ -112,9 +85,35 @@ def main() -> int:
         json.dump(manifest, mf, indent=2)
         mf.write("\n")
 
-    print(f"Generated release artifacts in {out_dir} and manifest at {manifest_out}")
-    print("Real offsets:", json.dumps(parts))
+    print(f"[{variant}] Generated {merged_name} & {manifest_out} | parts={parts}")
+    return produced
+
+
+def main() -> int:
+    # Usage:
+    #   Dual mode:   generate_release_artifacts.py --dual <tft_build> <std_build> <out_dir> <version> <installer_dir>
+    #   Single mode: generate_release_artifacts.py <build_dir> <out_dir> <version> [manifest_out]
+    if len(sys.argv) == 7 and sys.argv[1] == "--dual":
+        _, _, tft_b, std_b, out_dir, version, inst_dir = sys.argv
+        files = []
+        files.extend(build_variant(tft_b, out_dir, version, "tft", os.path.join(inst_dir, "manifest-tft.json")))
+        files.extend(build_variant(std_b, out_dir, version, "standard", os.path.join(inst_dir, "manifest-standard.json")))
+        shutil.copy2(os.path.join(inst_dir, "manifest-tft.json"), os.path.join(inst_dir, "manifest.json"))
+    elif len(sys.argv) >= 4:
+        build_dir, out_dir, version = sys.argv[1:4]
+        manifest_out = sys.argv[4] if len(sys.argv) > 4 else os.path.join(out_dir, "manifest.json")
+        files = build_variant(build_dir, out_dir, version, "tft", manifest_out)
+    else:
+        print("Invalid arguments", file=sys.stderr)
+        return 2
+
+    sums_path = os.path.join(out_dir, "SHA256SUMS.txt")
+    with open(sums_path, "w", encoding="utf-8") as sf:
+        for fname in sorted(set(files)):
+            sf.write(f"{sha256_file(os.path.join(out_dir, fname))}  {fname}\n")
+    print(f"Wrote {sums_path}")
     return 0
+
 
 if __name__ == "__main__":
     raise SystemExit(main())

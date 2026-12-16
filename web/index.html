@@ -98,6 +98,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
         <span>Live Camera</span>
       </button>
+      <button class="tab" data-tab="tft" role="tab">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+        <span>Display TFT</span>
+      </button>
       <button class="tab" data-tab="gallery" role="tab">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
         <span>Galeria</span>
@@ -126,11 +130,16 @@
         <div class="live-layout">
           <div class="video-card">
             <div class="video-hud">
-              <span id="live-indicator" class="live-pill offline"><span class="dot"></span>PAUSADO</span>
+              <div class="btn-group">
+                <span id="live-indicator" class="live-pill offline"><span class="dot"></span>WEB PAUSADO</span>
+                <span id="tft-live-indicator" class="live-pill offline"><span class="dot"></span>TFT OFF</span>
+              </div>
               <div class="hud-metrics">
-                <span id="hud-res" class="chip">VGA</span>
-                <span id="hud-fps" class="chip">0.0 FPS</span>
-                <span id="hud-lat" class="chip">-- ms</span>
+                <span id="hud-res" class="chip">QVGA</span>
+                <span id="hud-fps" class="chip">WEB 0.0 FPS</span>
+                <span id="hud-tft-fps" class="chip">TFT 0.0 FPS</span>
+                <span id="hud-tft-lat" class="chip">Render -- ms</span>
+                <span id="hud-tft-drop" class="chip">Drop 0</span>
               </div>
             </div>
             <div id="video-stage" class="video-stage">
@@ -146,7 +155,8 @@
               <div class="btn-group">
                 <button id="btn-stream-start" class="btn btn-primary">Iniciar Transmissão</button>
                 <button id="btn-stream-stop" class="btn btn-secondary" disabled>Pausar</button>
-                <button id="btn-capture-photo" class="btn btn-accent">Capturar Foto</button>
+                <button id="btn-tft-toggle-live" class="btn btn-accent">Exibir no TFT</button>
+                <button id="btn-capture-photo" class="btn btn-secondary">Capturar Foto</button>
                 <button id="btn-autofocus" class="btn btn-secondary">Focar (AF)</button>
                 <button id="btn-fullscreen" class="btn btn-secondary">Tela Cheia</button>
               </div>
@@ -196,6 +206,124 @@
               </label>
             </div>
           </aside>
+        </div>
+      </section>
+
+      <!-- TAB TFT: DISPLAY TFT 2.4" SPI -->
+      <section id="tab-tft" class="tab-panel">
+        <div id="tft-unsupported-banner" class="alert-banner warn hidden" style="margin:0 0 16px 0">
+          Esta firmware está no perfil <strong>ESP32CAM Standard</strong> (microSD ativo, Display TFT desabilitado por compartilhamento do GPIO 40). Instale a variante <strong>ESP32CAM TFT Edition</strong> para habilitar o display.
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Controle do Display TFT (2,4" SPI)</h3>
+                <p id="tft-status-sub" class="muted">CS=47 • RST=40 • DC=21 • MOSI=41 • SCLK=42 • Backlight fixo em 3V3</p>
+              </div>
+              <span id="tft-badge" class="pill pill-muted">--</span>
+            </div>
+            <div class="btn-grid">
+              <button id="btn-tft-enable" class="btn btn-primary">Habilitar TFT</button>
+              <button id="btn-tft-disable" class="btn btn-secondary">Desabilitar TFT</button>
+              <button id="btn-tft-cam-start" class="btn btn-accent">Câmera no TFT</button>
+              <button id="btn-tft-cam-stop" class="btn btn-secondary">Parar Câmera TFT</button>
+              <button id="btn-tft-clear" class="btn btn-secondary">Limpar Tela</button>
+              <button id="btn-tft-reset" class="btn btn-secondary">Reinicializar TFT</button>
+            </div>
+
+            <div class="field" style="margin-top:12px">
+              <label for="tft-mode-select">Modo de Exibição</label>
+              <div class="btn-group">
+                <select id="tft-mode-select" style="flex:1">
+                  <option value="live">1. Câmera ao vivo</option>
+                  <option value="last_photo">2. Última fotografia capturada</option>
+                  <option value="system_info">3. Informações do sistema</option>
+                  <option value="wifi_info">4. Informações da rede Wi-Fi</option>
+                  <option value="clock">5. Relógio digital</option>
+                  <option value="color_bars">6. Teste de cores</option>
+                  <option value="black">7. Tela preta</option>
+                  <option value="identity">8. Tela de identificação ESP32CAM</option>
+                </select>
+                <button id="btn-tft-mode-apply" class="btn btn-primary btn-sm">Aplicar Modo</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h3>Configurações de Imagem e SPI</h3>
+              <button id="btn-tft-cfg-save" class="btn btn-primary btn-sm">Salvar na NVS</button>
+            </div>
+            <div class="settings-grid">
+              <div class="field">
+                <label for="tft-controller">Controlador</label>
+                <select id="tft-controller">
+                  <option value="ST7789">ST7789 (Padrão)</option>
+                  <option value="ILI9341">ILI9341 (Alternativo)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="tft-rotation">Orientação</label>
+                <select id="tft-rotation">
+                  <option value="90">90° (Horizontal 320×240)</option>
+                  <option value="270">270° (Horizontal Invertido)</option>
+                  <option value="0">0° (Vertical 240×320)</option>
+                  <option value="180">180° (Vertical Invertido)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="tft-fps">FPS Alvo</label>
+                <select id="tft-fps">
+                  <option value="5">5 FPS</option>
+                  <option value="10">10 FPS</option>
+                  <option value="15">15 FPS (Recomendado)</option>
+                  <option value="20">20 FPS</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="tft-spi">Frequência SPI</label>
+                <select id="tft-spi">
+                  <option value="10">10 MHz (Seguro)</option>
+                  <option value="20">20 MHz (Padrão)</option>
+                  <option value="40">40 MHz (Alta Velocidade)</option>
+                </select>
+              </div>
+            </div>
+            <div class="switches-grid">
+              <label class="switch-label"><input id="tft-hmirror" type="checkbox"><span>Espelhar Horizontal</span></label>
+              <label class="switch-label"><input id="tft-vflip" type="checkbox"><span>Inverter Vertical</span></label>
+              <label class="switch-label"><input id="tft-invert" type="checkbox"><span>Inversão de Cores</span></label>
+              <label class="switch-label"><input id="tft-bgr" type="checkbox"><span>Ordem BGR (desmarcado = RGB)</span></label>
+              <label class="switch-label"><input id="tft-fill" type="checkbox"><span>Preencher Tela (desmarcado = Proporcional)</span></label>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:16px">
+          <div class="card-header">
+            <div>
+              <h3>Diagnóstico e Benchmarks do Display TFT</h3>
+              <p class="muted">MISO não conectado: a inicialização do driver SPI é validada pelo firmware; confirme visualmente cada padrão na tela física.</p>
+            </div>
+          </div>
+          <div class="btn-group" style="margin-bottom:12px">
+            <button class="btn btn-secondary btn-sm tft-test-btn" data-test="red">Vermelho</button>
+            <button class="btn btn-secondary btn-sm tft-test-btn" data-test="green">Verde</button>
+            <button class="btn btn-secondary btn-sm tft-test-btn" data-test="blue">Azul</button>
+            <button class="btn btn-secondary btn-sm tft-test-btn" data-test="white">Branco</button>
+            <button class="btn btn-secondary btn-sm tft-test-btn" data-test="black">Preto</button>
+            <button class="btn btn-secondary btn-sm tft-test-btn" data-test="color_bars">Barras de Cores</button>
+            <button class="btn btn-secondary btn-sm tft-test-btn" data-test="gradient">Gradiente</button>
+            <button class="btn btn-secondary btn-sm tft-test-btn" data-test="text">Texto</button>
+            <button class="btn btn-secondary btn-sm tft-test-btn" data-test="shapes">Formas</button>
+            <button class="btn btn-secondary btn-sm tft-test-btn" data-test="orientation">Orientação</button>
+            <button class="btn btn-accent btn-sm tft-test-btn" data-test="camera_render">Render Câmera</button>
+            <button class="btn btn-primary btn-sm tft-test-btn" data-test="fps_benchmark">Benchmark FPS</button>
+            <button class="btn btn-primary btn-sm tft-test-btn" data-test="spi_benchmark">Benchmark SPI</button>
+          </div>
+          <pre id="tft-test-output" class="log-box" style="max-height:140px">Selecione um teste acima para executar no display físico...</pre>
         </div>
       </section>
 
@@ -333,6 +461,9 @@
           <div class="kpi-card"><span class="kpi-label">Streaming / FPS</span><strong id="mon-fps">--</strong><small id="mon-frames" class="muted">--</small></div>
           <div class="kpi-card"><span class="kpi-label">Rede Wi-Fi</span><strong id="mon-wifi-ip">--</strong><small id="mon-wifi-sub" class="muted">--</small></div>
           <div class="kpi-card"><span class="kpi-label">Endereço MAC / Sinal</span><strong id="mon-mac">--</strong><small id="mon-rssi" class="muted">--</small></div>
+          <div class="kpi-card"><span class="kpi-label">Display TFT / SPI</span><strong id="mon-tft-state">--</strong><small id="mon-tft-sub" class="muted">--</small></div>
+          <div class="kpi-card"><span class="kpi-label">TFT FPS (Méd / Mín / Máx)</span><strong id="mon-tft-fps">--</strong><small id="mon-tft-lat" class="muted">--</small></div>
+          <div class="kpi-card"><span class="kpi-label">TFT Frames / DMA Livre</span><strong id="mon-tft-frames">--</strong><small id="mon-tft-dma" class="muted">--</small></div>
         </div>
 
         <div class="charts-grid">

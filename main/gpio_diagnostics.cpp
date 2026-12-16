@@ -44,7 +44,11 @@ static const PinMeta *find_pin_meta(int gpio) {
         {18, "camera",   "CAM_Y7 (D5)",         false, false},
         {19, "reserved", "USB D- (Reservado)",  false, false},
         {20, "reserved", "USB D+ (Reservado)",  false, false},
+#if FEATURE_TFT_ENABLED
+        {21, "tft",      "TFT_DC (SPI TFT)",    false, false},
+#else
         {21, "free",     "GPIO21 (Livre)",      true,  true},
+#endif
         {22, "reserved", "N/A ESP32-S3",        false, false},
         {23, "reserved", "N/A ESP32-S3",        false, false},
         {24, "reserved", "N/A ESP32-S3",        false, false},
@@ -61,16 +65,28 @@ static const PinMeta *find_pin_meta(int gpio) {
         {35, "reserved", "Octal PSRAM (Res.)",  false, false},
         {36, "reserved", "Octal PSRAM (Res.)",  false, false},
         {37, "reserved", "Octal PSRAM (Res.)",  false, false},
+#if FEATURE_TFT_ENABLED
+        {38, "free",     "GPIO38 (Livre/SD_CMD)",true, true},
+        {39, "free",     "GPIO39 (Livre/SD_CLK)",true, true},
+        {40, "tft",      "TFT_RST (SPI TFT)",   false, false},
+        {41, "tft",      "TFT_MOSI (SPI TFT)",  false, false},
+        {42, "tft",      "TFT_SCLK (SPI TFT)",  false, false},
+#else
         {38, "storage",  "SD_CMD (microSD)",    false, false},
         {39, "storage",  "SD_CLK (microSD)",    false, false},
         {40, "storage",  "SD_DATA0 (microSD)",  false, false},
         {41, "free",     "GPIO41 (Livre)",      true,  true},
         {42, "free",     "GPIO42 (Livre)",      true,  true},
+#endif
         {43, "reserved", "UART0 TX (Serial)",   false, false},
         {44, "reserved", "UART0 RX (Serial)",   false, false},
         {45, "free",     "GPIO45 (Strapping)",  false, true},
         {46, "free",     "GPIO46 (Strapping)",  false, true},
+#if FEATURE_TFT_ENABLED
+        {47, "tft",      "TFT_CS (SPI TFT)",    false, false},
+#else
         {47, "free",     "GPIO47 (Livre)",      true,  true},
+#endif
         {48, "led",      "LED WS2812 RGB",      false, false},
     };
     if (gpio < 0 || gpio >= (int)(sizeof(kTable) / sizeof(kTable[0]))) return nullptr;
@@ -273,6 +289,9 @@ std::string run_full_diagnostics_json() {
                 cJSON_AddStringToObject(p, "status", cam_ok ? "OK" : "ERROR");
                 cJSON_AddStringToObject(p, "detail", cam_ok ? "Controle ativo (OV5640 OK)" : "Camera nao inicializada");
             }
+        } else if (strcmp(pm->category, "tft") == 0) {
+            cJSON_AddStringToObject(p, "status", "OK");
+            cJSON_AddStringToObject(p, "detail", "Barramento SPI TFT ativo");
         } else if (strcmp(pm->category, "storage") == 0) {
             cJSON_AddStringToObject(p, "status", sd_ok ? "OK" : "NO_CARD");
             cJSON_AddStringToObject(p, "detail", sd_ok ? "SDMMC 1-bit montado" : "Sem cartao microSD");

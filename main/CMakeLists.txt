@@ -20,6 +20,8 @@ idf_component_register(
         "led_manager.cpp"
         "security_manager.cpp"
         "camera_manager.cpp"
+        "frame_hub.cpp"
+        "tft_manager.cpp"
         "gpio_diagnostics.cpp"
         "storage_manager.cpp"
         "wifi_manager.cpp"
@@ -43,12 +45,15 @@ idf_component_register(
         esp_timer
         esp_psram
         esp_driver_sdmmc
+        esp_driver_spi
         esp_driver_tsens
+        esp_lcd
         fatfs
         app_update
         mbedtls
         espressif__cjson
         espressif__esp32-camera
+        espressif__esp_jpeg
         espressif__mdns
         espressif__led_strip
 )

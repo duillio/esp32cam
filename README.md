@@ -8,7 +8,7 @@
 
 - **Instalador WebFlash (GitHub Pages):** https://duillio.github.io/esp32cam/
 - **Repositório:** https://github.com/duillio/esp32cam
-- **Versão atual:** `v1.0.0`
+- **Versão atual:** `v1.1.0` — **TFT Display Integration** (variantes **TFT Edition** e **Standard**)
 
 ---
 
@@ -60,6 +60,9 @@ Consulte [docs/INSTALLATION.md](docs/INSTALLATION.md) para detalhes completos, m
 | [docs/INSTALLATION.md](docs/INSTALLATION.md) | WebFlash, `esptool`, ESP-IDF, configuração inicial `ESP32CAM-SETUP` e OTA |
 | [docs/API.md](docs/API.md) | Referência completa dos 22 endpoints REST, autenticação, `curl`, Python e integração com IA |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Solução de problemas de câmera, PSRAM, Wi-Fi, microSD, OTA e Web Serial |
+| [docs/TFT_DISPLAY.md](docs/TFT_DISPLAY.md) | Arquitetura do Display TFT 2,4" SPI (ST7789/ILI9341), 8 modos e 13 testes |
+| [docs/TFT_PINOUT.md](docs/TFT_PINOUT.md) | Pinagem obrigatória em 2 protoboards e tratamento do conflito GPIO 40 |
+| [docs/TFT_PERFORMANCE.md](docs/TFT_PERFORMANCE.md) | FrameHub (captura única), JPEG Tjpgd, SPI DMA e metas de FPS |
 | [CHANGELOG.md](CHANGELOG.md) | Histórico de versões |
 
 ---

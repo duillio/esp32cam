@@ -32,7 +32,11 @@ static std::vector<ResolutionInfo> s_resolutions;
 
 static CameraSettings default_settings() {
     CameraSettings c = {};
-    c.framesize       = FRAMESIZE_SVGA;   // 800x600 crisp default streaming
+#if FEATURE_TFT_ENABLED
+    c.framesize       = FRAMESIZE_QVGA;   // 320x240 optimal for simultaneous Web + TFT (10-20 FPS)
+#else
+    c.framesize       = FRAMESIZE_VGA;    // 640x480 default for Standard edition
+#endif
     c.photo_framesize = FRAMESIZE_UXGA;   // 1600x1200 default photo (up to QSXGA 5MP available)
     c.quality         = 10;               // Higher JPEG quality (lower = sharper)
     c.brightness      = 0;
@@ -224,19 +228,8 @@ static esp_err_t init_hardware_unlocked() {
 
     // Apply user/default settings (which sets active streaming framesize)
     apply_to_sensor_unlocked(s_cfg);
-
-    // Initialize OV5640 hardware Auto-Focus (VCM) if supported by this camera module
-    if (esp_camera_af_is_supported(s)) {
-        esp_camera_af_config_t af_cfg = {};
-        af_cfg.mode = ESP_CAMERA_AF_MODE_AUTO;
-        af_cfg.timeout_ms = 2500;
-        if (esp_camera_af_init(s, &af_cfg) == ESP_OK) {
-            esp_camera_af_trigger(s);
-            ESP_LOGI(TAG, "OV5640 Auto-Focus (VCM) initialized and triggered");
-        } else {
-            ESP_LOGW(TAG, "OV5640 Auto-Focus init skipped/unsupported by lens module");
-        }
-    }
+    // Note: OV5640 VCM Autofocus is triggered only on explicit user request (/api/camera/autofocus)
+    // to avoid blanking fixed-focus OV5640 lens modules during boot.
 
     // Warm-up capture test
     camera_fb_t *fb = esp_camera_fb_get();

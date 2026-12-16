@@ -23,6 +23,12 @@ static bool s_mounted = false;
 static uint32_t s_seq_counter = 1;
 
 esp_err_t init() {
+#if !FEATURE_SDMMC_ENABLED
+    ESP_LOGI(TAG, "microSD disabled in %s profile (GPIO%d assigned to TFT_RST)", APP_VARIANT_NAME, TFT_PIN_RST);
+    s_mounted = false;
+    s_card = nullptr;
+    return ESP_OK;
+#else
     ESP_LOGI(TAG, "Mounting microSD (SDMMC 1-bit: CLK=%d, CMD=%d, D0=%d)",
              SD_PIN_CLK, SD_PIN_CMD, SD_PIN_DATA0);
 
@@ -64,6 +70,7 @@ esp_err_t init() {
              (unsigned long long)(info.total_bytes / (1024ULL * 1024ULL)),
              (unsigned long long)(info.free_bytes / (1024ULL * 1024ULL)));
     return ESP_OK;
+#endif
 }
 
 void deinit() {
