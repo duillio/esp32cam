@@ -1,6 +1,6 @@
 {
   "name": "ESP32CAM Standard",
-  "version": "v1.1.1",
+  "version": "v1.1.2",
   "new_install_prompt_erase": false,
   "builds": [
     {
@@ -19,7 +19,7 @@
           "offset": 61440
         },
         {
-          "path": "firmware/esp32cam-v1.1.1-standard-ota.bin",
+          "path": "firmware/esp32cam-v1.1.2-standard-ota.bin",
           "offset": 131072
         }
       ]
