@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ESP32CAM — Instalador WebFlash (ESP32-S3 N16R8 + OV5640)</title>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+  <style>
+    :root {
+      --bg: #0b0f17; --surface: #121826; --surface-2: #192235; --border: #253147;
+      --text: #e6edf7; --muted: #8b9bb4; --primary: #3b82f6; --accent: #10b981; --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.6; }
+    .container { max-width: 1020px; margin: 0 auto; padding: 32px 20px 64px; }
+    header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 28px; padding-bottom: 20px; border-bottom: 1px solid var(--border); }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand svg { width: 38px; height: 38px; color: var(--primary); }
+    .brand h1 { margin: 0; font-size: 26px; }
+    .brand p { margin: 0; color: var(--muted); font-size: 13px; }
+    .badge { display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; background: rgba(59,130,246,0.18); color: #93c5fd; }
+    .hero { background: linear-gradient(135deg, #121826 0%, #17233b 100%); border: 1px solid var(--border); border-radius: 16px; padding: 28px; margin-bottom: 24px; }
+    .hero h2 { margin-top: 0; font-size: 20px; }
+    .flash-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 18px; }
+    .btn { display: inline-flex; align-items: center; gap: 8px; padding: 11px 18px; border-radius: 10px; font-weight: 600; font-size: 14px; text-decoration: none; cursor: pointer; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); }
+    .btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .btn-primary:hover { background: #2563eb; }
+    .btn:hover { border-color: var(--primary); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; margin-bottom: 24px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 20px; }
+    .card h3 { margin-top: 0; font-size: 16px; }
+    .muted { color: var(--muted); font-size: 13px; }
+    code { background: var(--surface-2); padding: 2px 6px; border-radius: 5px; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .warn-box { background: rgba(245,158,11,0.12); border: 1px solid rgba(245,158,11,0.35); border-radius: 10px; padding: 12px 16px; color: #fcd34d; font-size: 13px; margin-top: 14px; }
+    .pinout-svg { width: 100%; max-width: 680px; display: block; margin: 12px auto 0; }
+    footer { text-align: center; color: var(--muted); font-size: 12.5px; margin-top: 32px; }
+    footer a { color: var(--primary); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+          <circle cx="12" cy="13" r="4"/>
+        </svg>
+        <div>
+          <h1>ESP32CAM WebFlash</h1>
+          <p>Firmware de Câmera IP Inteligente para ESP32-S3-WROOM N16R8 + OV5640 (5 MP)</p>
+        </div>
+      </div>
+      <span class="badge" id="fw-version">v1.0.0</span>
+    </header>
+
+    <section class="hero">
+      <h2>Instalação Direta pelo Navegador (Web Serial)</h2>
+      <p class="muted">
+        Conecte sua placa <strong>ESP32-S3-WROOM N16R8</strong> via USB-C e clique abaixo para gravar a firmware diretamente pelo Google Chrome ou Microsoft Edge. Após a instalação, você pode abrir o <strong>Monitor Serial (115200 bps)</strong> pelo mesmo botão para visualizar a senha inicial de acesso e o endereço IP.
+      </p>
+
+      <div class="flash-actions">
+        <esp-web-install-button manifest="./manifest.json">
+          <button slot="activate" class="btn btn-primary">Conectar ESP32 e Instalar Firmware</button>
+          <span slot="unsupported" class="warn-box">Seu navegador não suporta Web Serial. Utilize Google Chrome ou Microsoft Edge em desktop.</span>
+          <span slot="not-allowed" class="warn-box">Web Serial requer conexão HTTPS (ou localhost).</span>
+        </esp-web-install-button>
+
+        <a class="btn" href="./firmware/esp32cam-merged.bin" download>Baixar Merged (.bin)</a>
+        <a class="btn" href="./firmware/firmware.bin" download>Baixar App OTA (.bin)</a>
+        <a class="btn" href="./firmware/SHA256SUMS.txt" target="_blank">SHA-256</a>
+        <a class="btn" href="https://github.com/duillio/esp32cam" target="_blank" rel="noopener">GitHub</a>
+      </div>
+
+      <div class="warn-box">
+        <strong>Modo BOOT (se a placa não conectar automaticamente):</strong> segure o botão <code>BOOT</code>, pressione e solte <code>RST</code>, e solte <code>BOOT</code>. Em seguida clique em <em>Conectar ESP32 e Instalar Firmware</em>.
+      </div>
+    </section>
+
+    <div class="grid">
+      <div class="card">
+        <h3>Hardware Compatível</h3>
+        <ul class="muted">
+          <li><strong>SoC:</strong> ESP32-S3-WROOM N16R8 (Dual-Core LX7 @ 240 MHz)</li>
+          <li><strong>Flash:</strong> 16 MB QIO @ 80 MHz (Partições OTA A/B 4 MB + 4 MB)</li>
+          <li><strong>PSRAM:</strong> 8 MB Octal SPI (OPI @ 80 MHz)</li>
+          <li><strong>Câmera:</strong> OV5640 5 MP (DVP 8 bits, até 2592 × 1944)</li>
+          <li><strong>Armazenamento:</strong> Slot microSD integrado (SDMMC 1-bit)</li>
+          <li><strong>LED Status:</strong> WS2812 RGB no GPIO 48</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3>Passos Pós-Instalação</h3>
+        <ol class="muted">
+          <li>Abra <strong>Logs &amp; Console</strong> no botão do instalador (115200 bps) e anote a senha inicial única do dispositivo.</li>
+          <li>Conecte-se à rede Wi-Fi <code>ESP32CAM-SETUP</code> usando a senha exibida no serial.</li>
+          <li>Acesse <code>http://192.168.4.1</code> (Captive Portal automático).</li>
+          <li>Selecione sua rede Wi-Fi local, informe a senha e salve.</li>
+          <li>Acesse a câmera em <code>http://esp32cam.local</code> ou pelo IP atribuído.</li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:24px">
+      <h3>Diagrama de Pinout — ESP32-S3 N16R8 + OV5640</h3>
+      <p class="muted">GPIOs <code>35</code>, <code>36</code> e <code>37</code> são reservados para Octal PSRAM. GPIOs <code>19</code> e <code>20</code> são reservados para USB-C.</p>
+      <svg class="pinout-svg" viewBox="0 0 680 250" xmlns="http://www.w3.org/2000/svg">
+        <rect x="10" y="10" width="660" height="230" rx="14" fill="#0f172a" stroke="#334155" stroke-width="1.5"/>
+        <rect x="240" y="34" width="200" height="182" rx="10" fill="#1e293b" stroke="#3b82f6" stroke-width="2"/>
+        <text x="340" y="95" fill="#e2e8f0" font-size="16" font-weight="700" text-anchor="middle">ESP32-S3-WROOM</text>
+        <text x="340" y="118" fill="#93c5fd" font-size="13" text-anchor="middle">N16R8 (16MB / 8MB OPI)</text>
+        <text x="340" y="146" fill="#34d399" font-size="12" text-anchor="middle">OV5640 5MP DVP</text>
+        <text x="340" y="170" fill="#f59e0b" font-size="11" text-anchor="middle">WS2812: GPIO48</text>
+        <text x="340" y="192" fill="#94a3b8" font-size="11" text-anchor="middle">USB: GPIO19/20</text>
+        <!-- Left pins: Camera -->
+        <g font-size="11.5" font-family="monospace" fill="#cbd5e1">
+          <text x="28" y="45">GPIO 4  → CAM_SIOD (SDA)</text>
+          <text x="28" y="65">GPIO 5  → CAM_SIOC (SCL)</text>
+          <text x="28" y="85">GPIO 6  → CAM_VSYNC</text>
+          <text x="28" y="105">GPIO 7  → CAM_HREF</text>
+          <text x="28" y="125">GPIO 15 → CAM_XCLK (20MHz)</text>
+          <text x="28" y="145">GPIO 13 → CAM_PCLK</text>
+          <text x="28" y="168" fill="#93c5fd">Y2..Y5  → 11, 9, 8, 10</text>
+          <text x="28" y="188" fill="#93c5fd">Y6..Y9  → 12, 18, 17, 16</text>
+          <text x="28" y="210" fill="#64748b">PWDN/RST → -1 (N/C)</text>
+        </g>
+        <!-- Right pins: SD & Reserved -->
+        <g font-size="11.5" font-family="monospace" fill="#cbd5e1">
+          <text x="462" y="55" fill="#34d399">microSD (SDMMC 1-bit)</text>
+          <text x="462" y="77">GPIO 38 → SD_CMD</text>
+          <text x="462" y="97">GPIO 39 → SD_CLK</text>
+          <text x="462" y="117">GPIO 40 → SD_DATA0</text>
+          <text x="462" y="150" fill="#f59e0b">LED Status</text>
+          <text x="462" y="170">GPIO 48 → WS2812 RGB</text>
+          <text x="462" y="200" fill="#f87171">PSRAM Reservados</text>
+          <text x="462" y="218" fill="#f87171">GPIO 35, 36, 37 (NÃO USAR)</text>
+        </g>
+      </svg>
+    </div>
+
+    <div class="card">
+      <h3>Histórico de Versões</h3>
+      <table>
+        <thead><tr><th>Versão</th><th>Data</th><th>Destaques</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><code>v1.0.0</code></td>
+            <td>2026-12-16</td>
+            <td>Release inicial: OV5640 5 MP, streaming MJPEG assíncrono, interface web Dark Mode offline com 6 abas, galeria microSD, Captive Portal, OTA A/B, LED WS2812 e WebFlash.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <footer>
+      <p>ESP32CAM &bull; Licença MIT &bull; <a href="https://github.com/duillio/esp32cam" target="_blank">github.com/duillio/esp32cam</a></p>
+    </footer>
+  </div>
+</body>
+</html>
