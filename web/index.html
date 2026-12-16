@@ -91,6 +91,8 @@
       Você está usando a senha inicial gerada automaticamente. Altere-a na aba <strong>Administração</strong>.
     </div>
 
+    <div id="gpio-alert-banner" class="alert-banner err hidden"></div>
+
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="live" role="tab">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
@@ -345,6 +347,22 @@
             <h4>Intensidade Wi-Fi (dBm)</h4>
             <canvas id="chart-rssi" width="380" height="140"></canvas>
           </div>
+        </div>
+
+        <div class="card" style="margin-top:16px">
+          <div class="card-header">
+            <div>
+              <h3>Diagnóstico Visual dos GPIOs da Câmera (Barramento DVP 8-bit)</h3>
+              <p id="gpio-diag-summary" class="muted">Clique em "Testar GPIOs" para verificar curtos entre pinos, pinos travados e integridade JPEG.</p>
+            </div>
+            <div class="btn-group">
+              <span id="gpio-diag-badge" class="pill pill-muted">Aguardando</span>
+              <button id="btn-gpio-diag" class="btn btn-primary btn-sm">Testar GPIOs</button>
+            </div>
+          </div>
+          <div id="gpio-shorts-box" class="alert-banner err hidden" style="margin:0 0 14px 0"></div>
+          <div id="gpio-pins-grid" class="gpio-grid"></div>
+          <div id="gpio-hdr-meta" class="mono muted" style="margin-top:12px"></div>
         </div>
       </section>
 

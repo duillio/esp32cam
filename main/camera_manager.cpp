@@ -560,6 +560,177 @@ std::string get_capabilities_json() {
     return out;
 }
 
+std::string run_diagnostics_json() {
+    struct DataPinMeta {
+        const char *name;
+        const char *func;
+        int gpio;
+    };
+    static const DataPinMeta kPins[8] = {
+        {"D0", "CAM_Y2", CAM_PIN_Y2},
+        {"D1", "CAM_Y3", CAM_PIN_Y3},
+        {"D2", "CAM_Y4", CAM_PIN_Y4},
+        {"D3", "CAM_Y5", CAM_PIN_Y5},
+        {"D4", "CAM_Y6", CAM_PIN_Y6},
+        {"D5", "CAM_Y7", CAM_PIN_Y7},
+        {"D6", "CAM_Y8", CAM_PIN_Y8},
+        {"D7", "CAM_Y9", CAM_PIN_Y9},
+    };
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "camera_ready", s_stats.initialized);
+    cJSON_AddStringToObject(root, "sensor", s_stats.sensor_name);
+    cJSON_AddNumberToObject(root, "pid", s_stats.sensor_pid);
+
+    if (!s_stats.initialized) {
+        cJSON_AddStringToObject(root, "overall_status", "ERROR");
+        cJSON_AddBoolToObject(root, "jpeg_valid", false);
+        cJSON_AddStringToObject(root, "summary", "Camera nao inicializada. Verifique cabo FPC e pinos SIOD(4)/SIOC(5)/XCLK(15).");
+        cJSON_AddItemToObject(root, "pins", cJSON_CreateArray());
+        cJSON_AddItemToObject(root, "shorts", cJSON_CreateArray());
+        char *raw = cJSON_PrintUnformatted(root);
+        std::string out = raw ? raw : "{}";
+        if (raw) cJSON_free(raw);
+        cJSON_Delete(root);
+        return out;
+    }
+
+    camera_fb_t *fb = capture_frame();
+    if (!fb || fb->len < 32) {
+        if (fb) return_fb(fb);
+        cJSON_AddStringToObject(root, "overall_status", "ERROR");
+        cJSON_AddBoolToObject(root, "jpeg_valid", false);
+        cJSON_AddStringToObject(root, "summary", "Falha ao capturar frame para diagnostico. Verifique VSYNC(6)/HREF(7)/PCLK(13).");
+        cJSON_AddItemToObject(root, "pins", cJSON_CreateArray());
+        cJSON_AddItemToObject(root, "shorts", cJSON_CreateArray());
+        char *raw = cJSON_PrintUnformatted(root);
+        std::string out = raw ? raw : "{}";
+        if (raw) cJSON_free(raw);
+        cJSON_Delete(root);
+        return out;
+    }
+
+    const uint8_t *buf = fb->buf;
+    size_t len = fb->len;
+
+    // Header hex preview (first 16 bytes)
+    char hdr_hex[64] = {};
+    size_t pos = 0;
+    for (size_t i = 0; i < 16 && i < len; ++i) {
+        pos += snprintf(hdr_hex + pos, sizeof(hdr_hex) - pos, "%s%02X", (i ? " " : ""), buf[i]);
+    }
+    cJSON_AddStringToObject(root, "jpeg_header_hex", hdr_hex);
+    cJSON_AddNumberToObject(root, "frame_bytes", (double)len);
+
+    // JPEG structural validation (SOI + JFIF/EXIF + EOI)
+    bool has_soi = (buf[0] == 0xFF && buf[1] == 0xD8);
+    bool has_eoi = (buf[len - 2] == 0xFF && buf[len - 1] == 0xD9);
+    bool has_jfif = (len > 11 && buf[2] == 0xFF && buf[3] == 0xE0 &&
+                     buf[6] == 'J' && buf[7] == 'F' && buf[8] == 'I' && buf[9] == 'F');
+    bool has_exif = (len > 11 && buf[2] == 0xFF && buf[3] == 0xE1);
+    bool jpeg_valid = has_soi && has_eoi && (has_jfif || has_exif);
+
+    // Sample up to 32768 bytes evenly across the frame for fast bit statistics
+    size_t step = (len > 32768) ? (len / 32768) : 1;
+    uint32_t sample_count = 0;
+    uint32_t ones[8] = {};
+    uint32_t same_pair[8][8] = {};
+
+    for (size_t idx = 0; idx < len; idx += step) {
+        uint8_t v = buf[idx];
+        sample_count++;
+        for (int b = 0; b < 8; ++b) {
+            uint8_t bit_b = (v >> b) & 1;
+            ones[b] += bit_b;
+            for (int c = b + 1; c < 8; ++c) {
+                if (bit_b == ((v >> c) & 1)) {
+                    same_pair[b][c]++;
+                }
+            }
+        }
+    }
+
+    return_fb(fb);
+
+    bool pin_shorted[8] = {};
+    cJSON *shorts_arr = cJSON_CreateArray();
+    std::string summary;
+
+    for (int b = 0; b < 8; ++b) {
+        for (int c = b + 1; c < 8; ++c) {
+            float match_pct = (sample_count > 0) ? (100.0f * same_pair[b][c] / sample_count) : 0.0f;
+            if (match_pct >= 99.5f) {
+                pin_shorted[b] = true;
+                pin_shorted[c] = true;
+                cJSON *sh = cJSON_CreateObject();
+                cJSON_AddStringToObject(sh, "pin_a", kPins[b].name);
+                cJSON_AddStringToObject(sh, "func_a", kPins[b].func);
+                cJSON_AddNumberToObject(sh, "gpio_a", kPins[b].gpio);
+                cJSON_AddStringToObject(sh, "pin_b", kPins[c].name);
+                cJSON_AddStringToObject(sh, "func_b", kPins[c].func);
+                cJSON_AddNumberToObject(sh, "gpio_b", kPins[c].gpio);
+                cJSON_AddNumberToObject(sh, "match_pct", match_pct);
+                cJSON_AddItemToArray(shorts_arr, sh);
+                char msg[128];
+                snprintf(msg, sizeof(msg), "Curto detectado entre %s (GPIO %d) e %s (GPIO %d) [%.1f%% identicos]. ",
+                         kPins[b].name, kPins[b].gpio, kPins[c].name, kPins[c].gpio, match_pct);
+                summary += msg;
+            }
+        }
+    }
+
+    bool any_error = false;
+    cJSON *pins_arr = cJSON_CreateArray();
+    for (int b = 0; b < 8; ++b) {
+        float pct = (sample_count > 0) ? (100.0f * ones[b] / sample_count) : 0.0f;
+        const char *st = "OK";
+        if (pct < 1.0f) {
+            st = "STUCK_LOW";
+            any_error = true;
+            char msg[96];
+            snprintf(msg, sizeof(msg), "%s (GPIO %d) travado em 0V/GND. ", kPins[b].name, kPins[b].gpio);
+            summary += msg;
+        } else if (pct > 99.0f) {
+            st = "STUCK_HIGH";
+            any_error = true;
+            char msg[96];
+            snprintf(msg, sizeof(msg), "%s (GPIO %d) travado em 3.3V. ", kPins[b].name, kPins[b].gpio);
+            summary += msg;
+        } else if (pin_shorted[b]) {
+            st = "SHORT";
+            any_error = true;
+        }
+
+        cJSON *p = cJSON_CreateObject();
+        cJSON_AddStringToObject(p, "name", kPins[b].name);
+        cJSON_AddStringToObject(p, "func", kPins[b].func);
+        cJSON_AddNumberToObject(p, "gpio", kPins[b].gpio);
+        cJSON_AddNumberToObject(p, "ones_pct", pct);
+        cJSON_AddStringToObject(p, "status", st);
+        cJSON_AddItemToArray(pins_arr, p);
+    }
+
+    if (!jpeg_valid && !any_error) {
+        any_error = true;
+        summary += "Cabecalho JPEG invalido/corrompido. Verifique cabo flat FPC ou reduza XCLK.";
+    }
+    if (!any_error) {
+        summary = "Todos os 8 pinos DVP (D0..D7) e o cabecalho JPEG estao integros (sem curtos ou travamentos).";
+    }
+
+    cJSON_AddBoolToObject(root, "jpeg_valid", jpeg_valid);
+    cJSON_AddStringToObject(root, "overall_status", any_error ? "ERROR" : "OK");
+    cJSON_AddStringToObject(root, "summary", summary.c_str());
+    cJSON_AddItemToObject(root, "pins", pins_arr);
+    cJSON_AddItemToObject(root, "shorts", shorts_arr);
+
+    char *raw = cJSON_PrintUnformatted(root);
+    std::string out = raw ? raw : "{}";
+    if (raw) cJSON_free(raw);
+    cJSON_Delete(root);
+    return out;
+}
+
 esp_err_t factory_reset() {
     nvs_handle_t h;
     esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);

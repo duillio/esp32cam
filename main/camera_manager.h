@@ -94,6 +94,9 @@ bool framesize_from_name(const char *name, framesize_t &out_fs);
 const char *framesize_to_name(framesize_t fs);
 std::string get_capabilities_json();
 
+// Captures a frame and analyzes D0..D7 GPIO integrity (stuck pins, pin-to-pin shorts, JPEG header)
+std::string run_diagnostics_json();
+
 esp_err_t factory_reset();
 
 } // namespace CameraManager

@@ -2,6 +2,11 @@
 
 Todas as mudanças notáveis do projeto **ESP32CAM** serão documentadas neste arquivo.
 
+## [v1.0.3] — 2026-12-16
+
+### Adicionado
+- **Diagnóstico visual de GPIOs e detecção automática de curtos (`GET /api/camera/diagnostics`):** analisa os 8 pinos de dados DVP (`D0/GPIO11`..`D7/GPIO16`), detecta pares em curto (ex.: `GPIO 17 ↔ GPIO 16`), pinos travados em `0V`/`3.3V` e validação do cabeçalho JPEG, exibindo cards visuais na aba **Monitoramento** e banner de alerta automático no topo da interface.
+
 ## [v1.0.2] — 2026-12-16
 
 ### Alterado

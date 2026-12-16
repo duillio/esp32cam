@@ -103,7 +103,7 @@
       const target = btn.dataset.tab;
       $(`tab-${target}`).classList.add('active');
       if (target === 'gallery') loadGallery();
-      if (target === 'monitor') pollSystem();
+      if (target === 'monitor') { pollSystem(); runGpioDiagnostics(); }
       if (target === 'admin') loadLogs();
     });
   });
@@ -726,11 +726,78 @@
   };
 
   // --------------------------------------------------------------------------
+  // GPIO & Hardware Short-Circuit Diagnostics
+  // --------------------------------------------------------------------------
+  async function runGpioDiagnostics() {
+    const btn = $('btn-gpio-diag');
+    if (btn) { btn.disabled = true; btn.textContent = 'Testando...'; }
+    try {
+      const d = await api('/api/camera/diagnostics');
+      const ok = d.overall_status === 'OK';
+      $('gpio-diag-badge').textContent = ok ? 'OK — Sem Curtos' : 'FALHA / CURTO DETECTADO';
+      $('gpio-diag-badge').className = `pill ${ok ? 'pill-ok' : 'pill-err'}`;
+      $('gpio-diag-summary').textContent = d.summary || '';
+
+      // Top global banner if hardware fault detected
+      const topBanner = $('gpio-alert-banner');
+      if (!ok) {
+        topBanner.innerHTML = `<strong>Alerta de Hardware (GPIOs da Câmera):</strong> ${d.summary}`;
+        topBanner.classList.remove('hidden');
+      } else {
+        topBanner.classList.add('hidden');
+      }
+
+      // Shorts list box
+      const shortsBox = $('gpio-shorts-box');
+      if (d.shorts && d.shorts.length > 0) {
+        shortsBox.innerHTML = '<strong>Curtos detectados:</strong> ' + d.shorts.map(
+          (s) => `${s.pin_a} (${s.func_a} / GPIO ${s.gpio_a}) ↔ ${s.pin_b} (${s.func_b} / GPIO ${s.gpio_b}) [${s.match_pct.toFixed(1)}% idênticos]`
+        ).join(' &bull; ');
+        shortsBox.classList.remove('hidden');
+      } else {
+        shortsBox.classList.add('hidden');
+      }
+
+      // Pin cards
+      const grid = $('gpio-pins-grid');
+      grid.innerHTML = '';
+      for (const p of (d.pins || [])) {
+        const isOk = p.status === 'OK';
+        const statusLabel = p.status === 'OK' ? 'OK'
+          : p.status === 'SHORT' ? 'CURTO'
+          : p.status === 'STUCK_LOW' ? 'TRAVADO 0V'
+          : 'TRAVADO 3.3V';
+        const card = document.createElement('div');
+        card.className = `gpio-pin-card ${isOk ? 'ok' : 'err'}`;
+        card.innerHTML = `
+          <div class="gpio-pin-top">
+            <span>${p.name} <small class="muted">(${p.func})</small></span>
+            <span class="pill ${isOk ? 'pill-ok' : 'pill-err'}">${statusLabel}</span>
+          </div>
+          <div class="mono muted">GPIO ${p.gpio} &bull; Nível alto: ${p.ones_pct.toFixed(1)}%</div>
+          <div class="gpio-bar"><div class="gpio-bar-fill" style="width:${Math.min(100, Math.max(2, p.ones_pct))}%"></div></div>
+        `;
+        grid.appendChild(card);
+      }
+
+      if (d.jpeg_header_hex) {
+        $('gpio-hdr-meta').textContent = `JPEG ${d.jpeg_valid ? 'VÁLIDO' : 'CORROMPIDO'} (${d.frame_bytes || 0} bytes) • Header: ${d.jpeg_header_hex}`;
+      }
+    } catch (err) {
+      toast(`Erro no diagnóstico GPIO: ${err.message}`, 'err');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Testar GPIOs'; }
+    }
+  }
+  $('btn-gpio-diag').onclick = runGpioDiagnostics;
+
+  // --------------------------------------------------------------------------
   // Bootstrap
   // --------------------------------------------------------------------------
   async function bootAuthenticated() {
     await loadCameraAndCapabilities();
     await pollSystem();
+    runGpioDiagnostics();
     clearInterval(state.pollTimer);
     state.pollTimer = setInterval(pollSystem, 2500);
   }
