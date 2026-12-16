@@ -183,16 +183,19 @@ std::string run_full_diagnostics_json() {
                 summary += msg;
             }
         } else if (l_pu == 1 && l_pd == 1) {
-            free_status[g] = "STUCK_HIGH";
-            free_detail[g] = "Travado em 3.3V (curto com VCC ou pullup externo)";
-            if (g != 0) { // GPIO0 has external 10k pullup for BOOT button
+            if (g == 0) {
+                free_status[g] = "OK";
+                free_detail[g] = "Pull-up externo do botao BOOT (normal)";
+            } else if (g == 38 || g == 39) {
+                free_status[g] = "OK";
+                free_detail[g] = "Pull-up 10k externo do slot microSD (normal)";
+            } else {
+                free_status[g] = "STUCK_HIGH";
+                free_detail[g] = "Travado em 3.3V (curto com VCC ou pullup externo)";
                 any_error = true;
                 char msg[96];
                 snprintf(msg, sizeof(msg), "GPIO %d travado em 3.3V. ", g);
                 summary += msg;
-            } else {
-                free_status[g] = "OK";
-                free_detail[g] = "Pull-up externo do botao BOOT (normal)";
             }
         } else {
             free_status[g] = "OK";

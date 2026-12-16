@@ -150,7 +150,7 @@ static TftConfig default_config() {
     c.bgr_order     = true;  // ILI9341 standard color order is BGR
     c.fill_screen   = false; // Proportional fit default
     c.target_fps    = 15;
-    c.spi_freq_mhz  = TFT_SPI_FREQ_DEFAULT / 1000000;
+    c.spi_freq_mhz  = 10;    // 10 MHz safe default for dual-breadboard jumpers (20/40 MHz selectable)
     c.auto_start    = true;
     return c;
 }
@@ -161,7 +161,7 @@ static void load_from_nvs() {
     if (nvs_open(NVS_NS, NVS_READONLY, &h) == ESP_OK) {
         size_t sz = sizeof(TftConfig);
         TftConfig tmp = {};
-        if (nvs_get_blob(h, "cfg2", &tmp, &sz) == ESP_OK && sz == sizeof(TftConfig)) {
+        if (nvs_get_blob(h, "cfg3", &tmp, &sz) == ESP_OK && sz == sizeof(TftConfig)) {
             if (tmp.spi_freq_mhz != 10 && tmp.spi_freq_mhz != 20 && tmp.spi_freq_mhz != 40) tmp.spi_freq_mhz = 20;
             if (tmp.target_fps < 5 || tmp.target_fps > 20) tmp.target_fps = 15;
             if (tmp.rotation != 0 && tmp.rotation != 90 && tmp.rotation != 180 && tmp.rotation != 270) tmp.rotation = 90;
@@ -176,7 +176,7 @@ static void save_to_nvs_if_changed() {
     if (memcmp(&s_cfg, &s_saved_cfg, sizeof(TftConfig)) == 0) return;
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READWRITE, &h) == ESP_OK) {
-        if (nvs_set_blob(h, "cfg2", &s_cfg, sizeof(TftConfig)) == ESP_OK && nvs_commit(h) == ESP_OK) {
+        if (nvs_set_blob(h, "cfg3", &s_cfg, sizeof(TftConfig)) == ESP_OK && nvs_commit(h) == ESP_OK) {
             s_saved_cfg = s_cfg;
             ESP_LOGI(TAG, "TFT settings persisted to NVS");
         }
@@ -213,6 +213,7 @@ static void ili9341_apply_madctl() {
 }
 
 static esp_err_t init_ili9341_unlocked() {
+    gpio_reset_pin(static_cast<gpio_num_t>(TFT_PIN_RST));
     gpio_config_t rst_cfg = {};
     rst_cfg.pin_bit_mask = (1ULL << TFT_PIN_RST);
     rst_cfg.mode = GPIO_MODE_OUTPUT;
@@ -322,7 +323,7 @@ static esp_err_t init_hardware_unlocked() {
     io_cfg.lcd_cmd_bits      = 8;
     io_cfg.lcd_param_bits    = 8;
     io_cfg.spi_mode          = 0;
-    io_cfg.trans_queue_depth = 8;
+    io_cfg.trans_queue_depth = 1; // Synchronous per-strip DMA prevents s_dma_strip overwrite race
 
     err = esp_lcd_new_panel_io_spi(SPI2_HOST, &io_cfg, &s_io);
     if (err != ESP_OK) {
@@ -789,8 +790,9 @@ static void tft_render_task(void *) {
             int64_t now_us = esp_timer_get_time();
             bool need_redraw = (cfg.mode != last_rendered_mode) ||
                                ((cfg.mode == DisplayMode::SYSTEM_INFO ||
-                                 cfg.mode == DisplayMode::WIFI_INFO ||
-                                 cfg.mode == DisplayMode::CLOCK) &&
+                                 cfg.mode == DisplayMode::WIFI_INFO) &&
+                                (now_us - last_ui_refresh_us >= 3000000LL)) ||
+                               (cfg.mode == DisplayMode::CLOCK &&
                                 (now_us - last_ui_refresh_us >= 1000000LL));
 
             if (need_redraw) {

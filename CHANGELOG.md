@@ -2,6 +2,13 @@
 
 Todas as mudanças notáveis do projeto **ESP32CAM** serão documentadas neste arquivo.
 
+## [v1.1.2] — 2026-12-16
+
+### Corrigido
+- **Corrigida condição de corrida no buffer DMA do TFT (`trans_queue_depth = 1`):** evita sobrescrita de `s_dma_strip` enquanto a faixa anterior ainda está em transmissão SPI DMA, eliminando flicker/piscadas.
+- **Frequência SPI inicial segura em `10 MHz`** para montagens com jumpers em duas protoboards (`20 MHz` e `40 MHz` continuam selecionáveis na aba Display TFT).
+- **Diagnóstico GPIO (`GPIO 38` e `GPIO 39`):** reconhecidos corretamente os resistores pull-up externos de 10 kΩ do slot microSD integrado na placa (eliminando falso alerta de curto em 3,3V).
+
 ## [v1.1.1] — 2026-12-16
 
 ### Corrigido
