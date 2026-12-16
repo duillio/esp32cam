@@ -1,6 +1,6 @@
 {
   "name": "ESP32CAM",
-  "version": "v1.0.4",
+  "version": "v1.0.5",
   "home_assistant_domain": "esphome",
   "new_install_prompt_erase": true,
   "builds": [
