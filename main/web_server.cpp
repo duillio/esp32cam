@@ -24,6 +24,7 @@ namespace WebServer {
 
 static const char *TAG = "web_srv";
 static httpd_handle_t s_server = nullptr;
+static httpd_handle_t s_stream_server = nullptr;
 
 static void add_security_headers(httpd_req_t *req) {
     httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
@@ -64,68 +65,32 @@ static esp_err_t captive_redirect_handler(httpd_req_t *req) {
 }
 
 // ============================================================================
-// Asynchronous Non-Blocking MJPEG Streaming (/stream)
+// Dedicated MJPEG Streaming Server (Port 81) — Never blocks Port 80 REST API
 // ============================================================================
-static constexpr const char *STREAM_CONTENT_TYPE = "multipart/x-mixed-replace;boundary=esp32camframe";
-static constexpr const char *STREAM_BOUNDARY     = "\r\n--esp32camframe\r\n";
+static constexpr uint16_t STREAM_SERVER_PORT = 81;
+static constexpr const char *STREAM_CONTENT_TYPE = "multipart/x-mixed-replace;boundary=123456789000000000000987654321";
+static constexpr const char *STREAM_BOUNDARY     = "\r\n--123456789000000000000987654321\r\n";
 static constexpr const char *STREAM_PART_FMT     = "Content-Type: image/jpeg\r\nContent-Length: %u\r\nX-Timestamp: %lld\r\n\r\n";
 
-static void mjpeg_stream_task(void *arg) {
-    httpd_req_t *req = static_cast<httpd_req_t *>(arg);
-    CameraManager::stream_client_enter();
-    ESP_LOGI(TAG, "MJPEG stream client connected (active=%d)", CameraManager::get_stream_client_count());
-
-    httpd_resp_set_type(req, STREAM_CONTENT_TYPE);
-    httpd_resp_set_hdr(req, "Cache-Control", "no-cache, no-store, must-revalidate");
-    httpd_resp_set_hdr(req, "Pragma", "no-cache");
-    httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
-
-    char part_hdr[128];
-    int64_t last_frame_us = esp_timer_get_time();
-
-    while (s_server != nullptr) {
-        camera_fb_t *fb = CameraManager::capture_frame();
-        if (!fb) {
-            vTaskDelay(pdMS_TO_TICKS(50));
-            continue;
-        }
-
-        int64_t now_us = esp_timer_get_time();
-        int hlen = snprintf(part_hdr, sizeof(part_hdr), STREAM_PART_FMT,
-                            (unsigned)fb->len, (long long)(now_us / 1000));
-
-        esp_err_t res = httpd_resp_send_chunk(req, STREAM_BOUNDARY, strlen(STREAM_BOUNDARY));
-        if (res == ESP_OK) {
-            res = httpd_resp_send_chunk(req, part_hdr, hlen);
-        }
-        if (res == ESP_OK) {
-            res = httpd_resp_send_chunk(req, reinterpret_cast<const char *>(fb->buf), fb->len);
-        }
-
-        CameraManager::return_fb(fb);
-
-        if (res != ESP_OK) {
-            break; // Client disconnected
-        }
-
-        int64_t dt_us = now_us - last_frame_us;
-        last_frame_us = now_us;
-        if (dt_us > 0) {
-            CameraManager::record_stream_frame(dt_us);
-        }
-
-        // Yield briefly to feed watchdog and keep Wi-Fi / API responsive
-        vTaskDelay(pdMS_TO_TICKS(5));
+static esp_err_t stream_redirect_handler(httpd_req_t *req) {
+    char host[96] = {};
+    if (httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK || host[0] == '\0') {
+        auto wst = WifiManager::get_status();
+        snprintf(host, sizeof(host), "%s", wst.sta_connected ? wst.ip.c_str() : APP_AP_IP);
     }
+    // Strip any :port from Host header
+    char *colon = strchr(host, ':');
+    if (colon) *colon = '\0';
 
-    httpd_resp_send_chunk(req, nullptr, 0);
-    httpd_req_async_handler_complete(req);
-    CameraManager::stream_client_exit();
-    ESP_LOGI(TAG, "MJPEG stream client disconnected (active=%d)", CameraManager::get_stream_client_count());
-    vTaskDelete(nullptr);
+    char loc[256];
+    snprintf(loc, sizeof(loc), "http://%.95s:%u%.128s", host, STREAM_SERVER_PORT, req->uri);
+    httpd_resp_set_status(req, "307 Temporary Redirect");
+    httpd_resp_set_hdr(req, "Location", loc);
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, nullptr, 0);
 }
 
-static esp_err_t stream_handler(httpd_req_t *req) {
+static esp_err_t mjpeg_stream_handler(httpd_req_t *req) {
     auto auth = SecurityManager::authenticate_request(req);
     if (!auth.authenticated) {
         httpd_resp_set_status(req, "401 Unauthorized");
@@ -140,71 +105,134 @@ static esp_err_t stream_handler(httpd_req_t *req) {
         return httpd_resp_sendstr(req, "{\"error\":\"Camera not initialized\"}");
     }
 
-    if (CameraManager::get_stream_client_count() >= MAX_STREAM_CLIENTS) {
-        httpd_resp_set_status(req, "503 Service Unavailable");
-        httpd_resp_set_type(req, "application/json");
-        return httpd_resp_sendstr(req, "{\"error\":\"Maximum concurrent stream clients reached\"}");
+    CameraManager::stream_client_enter();
+    ESP_LOGI(TAG, "MJPEG stream client connected on port %u (active=%d)",
+             STREAM_SERVER_PORT, CameraManager::get_stream_client_count());
+
+    esp_err_t res = httpd_resp_set_type(req, STREAM_CONTENT_TYPE);
+    if (res == ESP_OK) {
+        httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
+        httpd_resp_set_hdr(req, "Cache-Control", "no-cache, no-store, must-revalidate");
+        httpd_resp_set_hdr(req, "Pragma", "no-cache");
+        httpd_resp_set_hdr(req, "X-Framerate", "30");
     }
 
-    httpd_req_t *async_req = nullptr;
-    esp_err_t err = httpd_req_async_handler_begin(req, &async_req);
-    if (err != ESP_OK) {
-        httpd_resp_set_status(req, "500 Internal Server Error");
-        return httpd_resp_sendstr(req, "{\"error\":\"Failed to start async stream\"}");
+    char part_hdr[128];
+    int64_t last_frame_us = esp_timer_get_time();
+
+    while (res == ESP_OK && s_stream_server != nullptr) {
+        camera_fb_t *fb = CameraManager::capture_frame();
+        if (!fb) {
+            vTaskDelay(pdMS_TO_TICKS(30));
+            continue;
+        }
+
+        // Validate JPEG SOI marker (0xFF 0xD8) to avoid corrupting browser MJPEG decoder
+        if (fb->len < 4 || fb->buf[0] != 0xFF || fb->buf[1] != 0xD8) {
+            CameraManager::return_fb(fb);
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+        }
+
+        int64_t now_us = esp_timer_get_time();
+        int hlen = snprintf(part_hdr, sizeof(part_hdr), STREAM_PART_FMT,
+                            (unsigned)fb->len, (long long)(now_us / 1000));
+
+        res = httpd_resp_send_chunk(req, STREAM_BOUNDARY, strlen(STREAM_BOUNDARY));
+        if (res == ESP_OK) {
+            res = httpd_resp_send_chunk(req, part_hdr, hlen);
+        }
+        if (res == ESP_OK) {
+            res = httpd_resp_send_chunk(req, reinterpret_cast<const char *>(fb->buf), fb->len);
+        }
+
+        CameraManager::return_fb(fb);
+
+        if (res != ESP_OK) {
+            break;
+        }
+
+        int64_t dt_us = now_us - last_frame_us;
+        last_frame_us = now_us;
+        if (dt_us > 0) {
+            CameraManager::record_stream_frame(dt_us);
+        }
     }
 
-    BaseType_t ok = xTaskCreatePinnedToCore(mjpeg_stream_task, "mjpeg_stream", 6144, async_req, 4, nullptr, 1);
-    if (ok != pdPASS) {
-        httpd_req_async_handler_complete(async_req);
-        return ESP_FAIL;
-    }
-    return ESP_OK;
+    CameraManager::stream_client_exit();
+    ESP_LOGI(TAG, "MJPEG stream client disconnected (active=%d)", CameraManager::get_stream_client_count());
+    return res;
 }
 
 esp_err_t start() {
     if (s_server) return ESP_OK;
 
+    // 1. Main HTTP Server on Port 80 (Web UI + REST API + /capture)
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port      = HTTP_SERVER_PORT;
+    config.ctrl_port        = 32768;
     config.max_uri_handlers = 36;
-    config.max_open_sockets = 10;
+    config.max_open_sockets = 8;
     config.stack_size       = 8192;
+    config.core_id          = 0;
     config.lru_purge_enable = true;
-    config.recv_wait_timeout = 10;
-    config.send_wait_timeout = 10;
+    config.recv_wait_timeout = 8;
+    config.send_wait_timeout = 8;
     config.uri_match_fn     = httpd_uri_match_wildcard;
 
     esp_err_t err = httpd_start(&s_server, &config);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to start HTTP server: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, "Failed to start HTTP server on port %d: %s", HTTP_SERVER_PORT, esp_err_to_name(err));
         return err;
     }
 
-    // Static web UI routes
     const httpd_uri_t ui_routes[] = {
-        {"/",                   HTTP_GET, index_handler,            nullptr},
-        {"/index.html",         HTTP_GET, index_handler,            nullptr},
-        {"/style.css",          HTTP_GET, style_handler,            nullptr},
-        {"/app.js",             HTTP_GET, app_js_handler,           nullptr},
-        {"/stream",             HTTP_GET, stream_handler,           nullptr},
-        // Captive portal probe endpoints
-        {"/generate_204",       HTTP_GET, captive_redirect_handler, nullptr},
-        {"/hotspot-detect.html",HTTP_GET, captive_redirect_handler, nullptr},
-        {"/ncsi.txt",           HTTP_GET, captive_redirect_handler, nullptr},
-        {"/connecttest.txt",    HTTP_GET, captive_redirect_handler, nullptr},
+        {"/",                    HTTP_GET, index_handler,            nullptr},
+        {"/index.html",          HTTP_GET, index_handler,            nullptr},
+        {"/style.css",           HTTP_GET, style_handler,            nullptr},
+        {"/app.js",              HTTP_GET, app_js_handler,           nullptr},
+        {"/stream",              HTTP_GET, stream_redirect_handler,  nullptr},
+        {"/generate_204",        HTTP_GET, captive_redirect_handler, nullptr},
+        {"/hotspot-detect.html", HTTP_GET, captive_redirect_handler, nullptr},
+        {"/ncsi.txt",            HTTP_GET, captive_redirect_handler, nullptr},
+        {"/connecttest.txt",     HTTP_GET, captive_redirect_handler, nullptr},
     };
     for (const auto &r : ui_routes) {
         httpd_register_uri_handler(s_server, &r);
     }
 
-    // Register all REST API & /capture endpoints
     ApiServer::register_endpoints(s_server);
 
-    ESP_LOGI(TAG, "HTTP server started on port %d (async MJPEG + REST API + embedded UI)", HTTP_SERVER_PORT);
+    // 2. Dedicated MJPEG Streaming Server on Port 81 (Core 1)
+    httpd_config_t stream_cfg = HTTPD_DEFAULT_CONFIG();
+    stream_cfg.server_port      = STREAM_SERVER_PORT;
+    stream_cfg.ctrl_port        = 32769;
+    stream_cfg.max_uri_handlers = 4;
+    stream_cfg.max_open_sockets = 4;
+    stream_cfg.stack_size       = 8192;
+    stream_cfg.core_id          = 1;
+    stream_cfg.lru_purge_enable = true;
+    stream_cfg.send_wait_timeout = 5;
+    stream_cfg.recv_wait_timeout = 5;
+
+    err = httpd_start(&s_stream_server, &stream_cfg);
+    if (err == ESP_OK) {
+        const httpd_uri_t stream_uri = {"/stream", HTTP_GET, mjpeg_stream_handler, nullptr};
+        httpd_register_uri_handler(s_stream_server, &stream_uri);
+        ESP_LOGI(TAG, "Dedicated MJPEG stream server started on port %u (Core 1)", STREAM_SERVER_PORT);
+    } else {
+        ESP_LOGE(TAG, "Failed to start MJPEG stream server on port %u: %s", STREAM_SERVER_PORT, esp_err_to_name(err));
+    }
+
+    ESP_LOGI(TAG, "HTTP server started on port %d (REST API + embedded UI)", HTTP_SERVER_PORT);
     return ESP_OK;
 }
 
 void stop() {
+    if (s_stream_server) {
+        httpd_stop(s_stream_server);
+        s_stream_server = nullptr;
+    }
     if (s_server) {
         httpd_stop(s_server);
         s_server = nullptr;

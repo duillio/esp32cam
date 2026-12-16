@@ -14,7 +14,7 @@
 
 // Application identity
 #define APP_NAME                "ESP32CAM"
-#define APP_VERSION             "1.0.0"
+#define APP_VERSION             "1.0.1"
 #define APP_REPO_URL            "https://github.com/duillio/esp32cam"
 #define APP_BOARD_NAME          "ESP32-S3-WROOM N16R8"
 #define APP_DEFAULT_HOSTNAME    "esp32cam"

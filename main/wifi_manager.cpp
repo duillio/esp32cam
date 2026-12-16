@@ -342,6 +342,7 @@ esp_err_t init() {
         ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
         configure_softap();
         ESP_ERROR_CHECK(esp_wifi_start());
+        esp_wifi_set_ps(WIFI_PS_NONE);
     } else {
         ESP_LOGI(TAG, "Connecting to configured Wi-Fi SSID: %s", s_cfg.ssid.c_str());
         LedManager::set_status(LedManager::Status::WIFI_SETUP);
@@ -354,6 +355,7 @@ esp_err_t init() {
         sta_cfg.sta.threshold.authmode = s_cfg.password.empty() ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA2_PSK;
         ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta_cfg));
         ESP_ERROR_CHECK(esp_wifi_start());
+        esp_wifi_set_ps(WIFI_PS_NONE);
 
         // Wait up to 12 seconds for initial STA connection; fallback to APSTA if failed
         EventBits_t bits = xEventGroupWaitBits(s_events, BIT_STA_CONNECTED | BIT_STA_FAIL,

@@ -123,6 +123,9 @@ esp_err_t init() {
         }
         nvs_close(h);
         ESP_LOGI(TAG, "Security initialized (admin password configured in NVS)");
+        if (s_is_default_pwd) {
+            ESP_LOGW(TAG, "Default initial password still active -> User: admin | Pass: %s", s_ap_password.c_str());
+        }
         return ESP_OK;
     }
 

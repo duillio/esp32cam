@@ -111,11 +111,20 @@
   // --------------------------------------------------------------------------
   // Live Stream Controls
   // --------------------------------------------------------------------------
+  function getStreamUrl() {
+    // Dedicated MJPEG server runs on port 81 when served from ESP32 port 80
+    const port = window.location.port;
+    const base = (!port || port === '80')
+      ? `${window.location.protocol}//${window.location.hostname}:81/stream`
+      : '/stream';
+    return `${base}?t=${Date.now()}`;
+  }
+
   function startStream() {
     if (state.streaming) return;
     state.streaming = true;
     const img = $('stream-img');
-    img.src = `/stream?t=${Date.now()}`;
+    img.src = getStreamUrl();
     img.classList.remove('hidden');
     $('stream-placeholder').classList.add('hidden');
     $('live-indicator').className = 'live-pill online';
@@ -137,13 +146,19 @@
     $('btn-stream-stop').disabled = true;
   }
 
+  $('stream-img').addEventListener('load', () => {
+    if (!state.streaming) return;
+    $('live-indicator').className = 'live-pill online';
+    $('live-indicator').innerHTML = '<span class="dot"></span>LIVE';
+  });
+
   $('stream-img').addEventListener('error', () => {
     if (!state.streaming) return;
     $('live-indicator').className = 'live-pill offline';
     $('live-indicator').innerHTML = '<span class="dot"></span>RECONECTANDO';
     clearTimeout(state.streamReconnectTimer);
     state.streamReconnectTimer = setTimeout(() => {
-      if (state.streaming) $('stream-img').src = `/stream?t=${Date.now()}`;
+      if (state.streaming) $('stream-img').src = getStreamUrl();
     }, 2000);
   });
 

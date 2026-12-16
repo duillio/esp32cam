@@ -2,6 +2,14 @@
 
 Todas as mudanças notáveis do projeto **ESP32CAM** serão documentadas neste arquivo.
 
+## [v1.0.1] — 2026-12-16
+
+### Corrigido
+- **Streaming MJPEG em servidor HTTP dedicado (porta 81, Core 1):** elimina conflitos com o servidor REST/UI da porta 80 (`httpd_sock_err: 104 / 11`), redirecionando `GET /stream` na porta 80 (`307`) e conectando a interface web diretamente à porta 81.
+- **Desativado Wi-Fi Modem Sleep (`WIFI_PS_NONE`):** elimina travamentos de latência e quedas de FPS durante o streaming contínuo.
+- **Validação de cabeçalho JPEG (SOI `0xFF 0xD8`)** antes de enviar cada frame MJPEG, evitando desconexões no decodificador do navegador.
+- Exibição da senha inicial no monitor serial enquanto a senha padrão ainda não foi alterada.
+
 ## [v1.0.0] — 2026-12-16
 
 ### Adicionado
