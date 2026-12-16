@@ -100,53 +100,9 @@ esp_err_t init() {
     if (!s_mutex) {
         s_mutex = xSemaphoreCreateMutex();
     }
-
-    s_ap_password = derive_device_initial_password();
-
-    nvs_handle_t h;
-    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to open NVS security namespace: %s", esp_err_to_name(err));
-        return err;
-    }
-
-    size_t salt_len = sizeof(s_salt);
-    size_t hash_len = sizeof(s_hash);
-    if (nvs_get_blob(h, "salt", s_salt, &salt_len) == ESP_OK &&
-        nvs_get_blob(h, "hash", s_hash, &hash_len) == ESP_OK &&
-        salt_len == sizeof(s_salt) && hash_len == sizeof(s_hash)) {
-        uint8_t def = 0;
-        if (nvs_get_u8(h, "is_def", &def) == ESP_OK) {
-            s_is_default_pwd = (def != 0);
-        } else {
-            s_is_default_pwd = false;
-        }
-        nvs_close(h);
-        ESP_LOGI(TAG, "Security initialized (admin password configured in NVS)");
-        if (s_is_default_pwd) {
-            ESP_LOGW(TAG, "Default initial password still active -> User: admin | Pass: %s", s_ap_password.c_str());
-        }
-        return ESP_OK;
-    }
-
-    // First boot: initialize with device-unique password
-    esp_fill_random(s_salt, sizeof(s_salt));
-    compute_salted_hash(s_salt, sizeof(s_salt), s_ap_password.c_str(), s_hash);
-    s_is_default_pwd = true;
-
-    nvs_set_blob(h, "salt", s_salt, sizeof(s_salt));
-    nvs_set_blob(h, "hash", s_hash, sizeof(s_hash));
-    nvs_set_u8(h, "is_def", 1);
-    nvs_commit(h);
-    nvs_close(h);
-
-    ESP_LOGW(TAG, "============================================================");
-    ESP_LOGW(TAG, "FIRST BOOT / INITIAL SETUP CREDENTIALS (DEVICE-UNIQUE):");
-    ESP_LOGW(TAG, "  Admin User    : admin");
-    ESP_LOGW(TAG, "  Initial Pass  : %s", s_ap_password.c_str());
-    ESP_LOGW(TAG, "  AP Setup Pass : %s", s_ap_password.c_str());
-    ESP_LOGW(TAG, "Please change the admin password after first login.");
-    ESP_LOGW(TAG, "============================================================");
+    s_ap_password.clear();
+    s_is_default_pwd = false;
+    ESP_LOGI(TAG, "Security initialized (open local-LAN mode: no password required)");
     return ESP_OK;
 }
 
@@ -273,98 +229,13 @@ static bool lookup_session(const char *token, std::string &out_csrf) {
 }
 
 AuthResult authenticate_request(httpd_req_t *req) {
-    AuthResult res = {false, false, ""};
-    if (!req) return res;
-
-    // 1. Check Authorization header (Basic or Bearer)
-    size_t auth_len = httpd_req_get_hdr_value_len(req, "Authorization");
-    if (auth_len > 0 && auth_len < 256) {
-        char auth_hdr[256] = {};
-        if (httpd_req_get_hdr_value_str(req, "Authorization", auth_hdr, sizeof(auth_hdr)) == ESP_OK) {
-            if (strncmp(auth_hdr, "Bearer ", 7) == 0) {
-                if (lookup_session(auth_hdr + 7, res.csrf_token)) {
-                    res.authenticated = true;
-                    res.via_basic_auth = false;
-                    return res;
-                }
-            } else if (strncmp(auth_hdr, "Basic ", 6) == 0) {
-                unsigned char decoded[192] = {};
-                size_t out_len = 0;
-                if (mbedtls_base64_decode(decoded, sizeof(decoded) - 1, &out_len,
-                                          reinterpret_cast<const unsigned char *>(auth_hdr + 6),
-                                          strlen(auth_hdr + 6)) == 0) {
-                    decoded[out_len] = '\0';
-                    char *colon = strchr(reinterpret_cast<char *>(decoded), ':');
-                    if (colon) {
-                        *colon = '\0';
-                        const char *user = reinterpret_cast<const char *>(decoded);
-                        const char *pass = colon + 1;
-                        if (strcmp(user, "admin") == 0 && verify_password(pass)) {
-                            res.authenticated = true;
-                            res.via_basic_auth = true;
-                            return res;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // 2. Check Cookie: esp32cam_session=<64-hex>
-    size_t cookie_len = httpd_req_get_hdr_value_len(req, "Cookie");
-    if (cookie_len > 0 && cookie_len < 512) {
-        char cookie[512] = {};
-        if (httpd_req_get_hdr_value_str(req, "Cookie", cookie, sizeof(cookie)) == ESP_OK) {
-            const char *p = strstr(cookie, "esp32cam_session=");
-            if (p) {
-                p += strlen("esp32cam_session=");
-                char tok[65] = {};
-                size_t i = 0;
-                while (i < 64 && p[i] && p[i] != ';' && p[i] != ' ') {
-                    tok[i] = p[i];
-                    ++i;
-                }
-                tok[i] = '\0';
-                if (lookup_session(tok, res.csrf_token)) {
-                    res.authenticated = true;
-                    res.via_basic_auth = false;
-                    return res;
-                }
-            }
-        }
-    }
-
-    // 3. Check query string ?token=<64-hex> (convenient for media tags if cookies unavailable)
-    size_t qlen = httpd_req_get_url_query_len(req);
-    if (qlen > 0 && qlen < 256) {
-        char query[256] = {};
-        char tok[65] = {};
-        if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
-            httpd_query_key_value(query, "token", tok, sizeof(tok)) == ESP_OK) {
-            if (lookup_session(tok, res.csrf_token)) {
-                res.authenticated = true;
-                res.via_basic_auth = false;
-                return res;
-            }
-        }
-    }
-
-    return res;
+    (void)req;
+    return {true, true, ""};
 }
 
 bool validate_csrf(httpd_req_t *req, const AuthResult &auth) {
-    if (!auth.authenticated) return false;
-    if (auth.via_basic_auth) return true; // Non-browser API clients using Basic Auth
-    if (auth.csrf_token.empty()) return false;
-
-    char hdr[64] = {};
-    if (httpd_req_get_hdr_value_str(req, "X-CSRF-Token", hdr, sizeof(hdr)) != ESP_OK) {
-        return false;
-    }
-    if (strlen(hdr) != auth.csrf_token.size()) return false;
-    return constant_time_eq(reinterpret_cast<const uint8_t *>(hdr),
-                            reinterpret_cast<const uint8_t *>(auth.csrf_token.c_str()),
-                            auth.csrf_token.size());
+    (void)req;
+    return auth.authenticated;
 }
 
 bool check_rate_limit(bool is_auth_endpoint) {

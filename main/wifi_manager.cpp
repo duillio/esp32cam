@@ -216,18 +216,17 @@ static void configure_softap() {
     wifi_config_t ap_cfg = {};
     snprintf(reinterpret_cast<char *>(ap_cfg.ap.ssid), sizeof(ap_cfg.ap.ssid), "%s", APP_AP_SSID);
     ap_cfg.ap.ssid_len = strlen(APP_AP_SSID);
-    std::string ap_pass = SecurityManager::get_ap_setup_password();
-    snprintf(reinterpret_cast<char *>(ap_cfg.ap.password), sizeof(ap_cfg.ap.password), "%s", ap_pass.c_str());
+    ap_cfg.ap.password[0] = '\0';
     ap_cfg.ap.channel = 6;
     ap_cfg.ap.max_connection = 4;
-    ap_cfg.ap.authmode = WIFI_AUTH_WPA2_PSK;
+    ap_cfg.ap.authmode = WIFI_AUTH_OPEN;
 
     esp_wifi_set_config(WIFI_IF_AP, &ap_cfg);
     s_status.ap_active = true;
     s_status.ap_ip = APP_AP_IP;
     start_captive_dns();
     LedManager::set_status(LedManager::Status::WIFI_SETUP);
-    ESP_LOGI(TAG, "Setup AP active: SSID=%s | URL=http://%s", APP_AP_SSID, APP_AP_IP);
+    ESP_LOGI(TAG, "Setup AP active (OPEN, no password): SSID=%s | URL=http://%s", APP_AP_SSID, APP_AP_IP);
 }
 
 static void apply_sta_ip_mode() {

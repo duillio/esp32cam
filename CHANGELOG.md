@@ -2,6 +2,11 @@
 
 Todas as mudanças notáveis do projeto **ESP32CAM** serão documentadas neste arquivo.
 
+## [v1.0.2] — 2026-12-16
+
+### Alterado
+- Modo aberto em rede local (sem senha): Access Point `ESP32CAM-SETUP` sem senha (`WIFI_AUTH_OPEN`) e acesso direto à interface web, streaming e API REST sem tela de login.
+
 ## [v1.0.1] — 2026-12-16
 
 ### Corrigido
