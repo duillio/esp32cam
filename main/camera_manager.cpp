@@ -38,7 +38,7 @@ static CameraSettings default_settings() {
     c.brightness      = 0;
     c.contrast        = 0;
     c.saturation      = 0;
-    c.sharpness       = 1;
+    c.sharpness       = 0;
     c.special_effect  = 0;
     c.wb_mode         = 0;
     c.awb             = true;
@@ -111,34 +111,34 @@ static void apply_to_sensor_unlocked(const CameraSettings &c) {
 
     if (s->set_framesize)      s->set_framesize(s, c.framesize);
     if (s->set_quality)        s->set_quality(s, c.quality);
-    if (s->set_brightness)     s->set_brightness(s, c.brightness);
-    if (s->set_contrast)       s->set_contrast(s, c.contrast);
-    if (s->set_saturation)     s->set_saturation(s, c.saturation);
-    if (s->set_sharpness)      s->set_sharpness(s, c.sharpness);
-    if (s->set_special_effect) s->set_special_effect(s, c.special_effect);
-    if (s->set_whitebal)       s->set_whitebal(s, c.awb ? 1 : 0);
-    if (s->set_awb_gain)       s->set_awb_gain(s, c.awb_gain ? 1 : 0);
-    if (s->set_wb_mode)        s->set_wb_mode(s, c.wb_mode);
 
-    // Exposure: only write manual aec_value when AEC is disabled (prevents OV5640 AE fight/washout)
+    // On OV5640, only override image adjustment registers when non-default so factory ISP calibration stays intact
+    if (c.brightness != 0 && s->set_brightness)         s->set_brightness(s, c.brightness);
+    if (c.contrast != 0 && s->set_contrast)             s->set_contrast(s, c.contrast);
+    if (c.saturation != 0 && s->set_saturation)         s->set_saturation(s, c.saturation);
+    if (c.sharpness != 0 && s->set_sharpness)           s->set_sharpness(s, c.sharpness);
+    if (c.special_effect != 0 && s->set_special_effect) s->set_special_effect(s, c.special_effect);
+
+    if (s->set_whitebal)       s->set_whitebal(s, c.awb ? 1 : 0);
+    if (c.wb_mode != 0 && s->set_wb_mode) {
+        s->set_wb_mode(s, c.wb_mode);
+    }
+
+    // Exposure: only write manual aec_value when AEC is disabled
     if (s->set_exposure_ctrl)  s->set_exposure_ctrl(s, c.aec ? 1 : 0);
     if (s->set_aec2)           s->set_aec2(s, c.aec2 ? 1 : 0);
-    if (s->set_ae_level)       s->set_ae_level(s, c.ae_level);
+    if (c.ae_level != 0 && s->set_ae_level) s->set_ae_level(s, c.ae_level);
     if (!c.aec && s->set_aec_value) {
         s->set_aec_value(s, c.aec_value);
     }
 
-    // Gain: only write manual agc_gain when AGC is disabled; cap gain ceiling to curb noise
+    // Gain: only write manual agc_gain when AGC is disabled
+    // NOTE: Do NOT call set_gainceiling on OV5640 (ov5640.c writes enum directly to 0x3A18/0x3A19!)
     if (s->set_gain_ctrl)      s->set_gain_ctrl(s, c.agc ? 1 : 0);
-    if (s->set_gainceiling)    s->set_gainceiling(s, GAINCEILING_8X);
     if (!c.agc && s->set_agc_gain) {
         s->set_agc_gain(s, c.agc_gain);
     }
 
-    // OV5640 image pipeline enhancements: gamma, denoise, downsize, lens & pixel correction
-    if (s->set_raw_gma)        s->set_raw_gma(s, 1);
-    if (s->set_dcw)            s->set_dcw(s, 1);
-    if (s->set_denoise)        s->set_denoise(s, 4);
     if (s->set_bpc)            s->set_bpc(s, c.bpc ? 1 : 0);
     if (s->set_wpc)            s->set_wpc(s, c.wpc ? 1 : 0);
     if (s->set_lenc)           s->set_lenc(s, c.lenc ? 1 : 0);

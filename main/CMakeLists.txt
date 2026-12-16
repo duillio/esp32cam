@@ -20,6 +20,7 @@ idf_component_register(
         "led_manager.cpp"
         "security_manager.cpp"
         "camera_manager.cpp"
+        "gpio_diagnostics.cpp"
         "storage_manager.cpp"
         "wifi_manager.cpp"
         "system_monitor.cpp"

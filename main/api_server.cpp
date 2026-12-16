@@ -1,6 +1,7 @@
 #include "api_server.h"
 #include "board_config.h"
 #include "camera_manager.h"
+#include "gpio_diagnostics.h"
 #include "storage_manager.h"
 #include "wifi_manager.h"
 #include "system_monitor.h"
@@ -490,6 +491,15 @@ static esp_err_t get_api_camera_diagnostics(httpd_req_t *req) {
     return httpd_resp_sendstr(req, json.c_str());
 }
 
+static esp_err_t get_api_gpio_diagnostics(httpd_req_t *req) {
+    SecurityManager::AuthResult auth;
+    if (!require_auth(req, auth, false)) return ESP_OK;
+    std::string json = GpioDiagnostics::run_full_diagnostics_json();
+    httpd_resp_set_type(req, "application/json; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_sendstr(req, json.c_str());
+}
+
 // ----------------------------------------------------------------------------
 // Wi-Fi Endpoints
 // ----------------------------------------------------------------------------
@@ -929,6 +939,7 @@ void register_endpoints(httpd_handle_t server) {
         {"/api/camera",              HTTP_PATCH,  patch_api_camera,            nullptr},
         {"/api/camera/capabilities", HTTP_GET,    get_api_camera_capabilities, nullptr},
         {"/api/camera/diagnostics",  HTTP_GET,    get_api_camera_diagnostics,  nullptr},
+        {"/api/gpio/diagnostics",    HTTP_GET,    get_api_gpio_diagnostics,    nullptr},
         {"/api/camera/autofocus",    HTTP_POST,   post_api_camera_autofocus,   nullptr},
         {"/api/wifi/scan",           HTTP_GET,    get_api_wifi_scan,           nullptr},
         {"/api/wifi/config",         HTTP_POST,   post_api_wifi_config,        nullptr},

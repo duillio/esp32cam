@@ -2,6 +2,12 @@
 
 Todas as mudanças notáveis do projeto **ESP32CAM** serão documentadas neste arquivo.
 
+## [v1.0.5] — 2026-12-16
+
+### Adicionado & Corrigido
+- **Diagnóstico completo de TODOS os 49 GPIOs (`GPIO 0..48`) via `GET /api/gpio/diagnostics`:** testa ativamente todos os pinos livres (curto GND/3.3V via pull-up/pull-down + varredura ativa open-drain de curto entre pares de pinos livres), barramento DVP da câmera (`D0..D7`), microSD, LED WS2812 e identifica com segurança os pinos reservados (Flash/Octal PSRAM, USB, UART), com filtros por categoria na interface web.
+- **Correção crítica de qualidade OV5640:** removido `set_gainceiling` (que escrevia enum `2` diretamente nos registradores `0x3A18/0x3A19` da OV5640 em unidades de 1/16x) e preservada a calibração ISP/auto-sharpness de fábrica quando os ajustes estão no padrão (`0`).
+
 ## [v1.0.4] — 2026-12-16
 
 ### Melhorado

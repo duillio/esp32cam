@@ -353,13 +353,20 @@
         <div class="card" style="margin-top:16px">
           <div class="card-header">
             <div>
-              <h3>Diagnóstico Visual dos GPIOs da Câmera (Barramento DVP 8-bit)</h3>
-              <p id="gpio-diag-summary" class="muted">Clique em "Testar GPIOs" para verificar curtos entre pinos, pinos travados e integridade JPEG.</p>
+              <h3>Diagnóstico Visual Completo — Todos os 49 GPIOs (GPIO 0..48)</h3>
+              <p id="gpio-diag-summary" class="muted">Testa todos os pinos livres (curto GND/3.3V e curto entre pinos), barramento DVP da câmera, microSD, LED e pinos reservados.</p>
             </div>
             <div class="btn-group">
               <span id="gpio-diag-badge" class="pill pill-muted">Aguardando</span>
-              <button id="btn-gpio-diag" class="btn btn-primary btn-sm">Testar GPIOs</button>
+              <button id="btn-gpio-diag" class="btn btn-primary btn-sm">Testar Todos os GPIOs</button>
             </div>
+          </div>
+          <div class="btn-group" style="margin-bottom:12px" id="gpio-filters">
+            <button class="btn btn-secondary btn-sm gpio-filter active" data-filter="all">Todos (49)</button>
+            <button class="btn btn-secondary btn-sm gpio-filter" data-filter="free">Livres</button>
+            <button class="btn btn-secondary btn-sm gpio-filter" data-filter="camera">Câmera</button>
+            <button class="btn btn-secondary btn-sm gpio-filter" data-filter="system">SD / LED / Reservados</button>
+            <button class="btn btn-secondary btn-sm gpio-filter" data-filter="error">Apenas Erros/Curtos</button>
           </div>
           <div id="gpio-shorts-box" class="alert-banner err hidden" style="margin:0 0 14px 0"></div>
           <div id="gpio-pins-grid" class="gpio-grid"></div>
