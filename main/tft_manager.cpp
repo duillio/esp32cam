@@ -141,13 +141,13 @@ static inline uint16_t rgb565_be(uint8_t r, uint8_t g, uint8_t b) {
 static TftConfig default_config() {
     TftConfig c = {};
     c.enabled       = true;
-    c.controller    = Controller::ST7789;
+    c.controller    = Controller::ILI9341; // 2.4" SPI TFT verified as ILI9341 (ST7789 selectable in Web UI)
     c.mode          = DisplayMode::SYSTEM_INFO;
     c.rotation      = 90;    // Landscape 320x240 default
     c.hmirror       = false;
     c.vflip         = false;
     c.invert_colors = false;
-    c.bgr_order     = false;
+    c.bgr_order     = true;  // ILI9341 standard color order is BGR
     c.fill_screen   = false; // Proportional fit default
     c.target_fps    = 15;
     c.spi_freq_mhz  = TFT_SPI_FREQ_DEFAULT / 1000000;
@@ -161,7 +161,7 @@ static void load_from_nvs() {
     if (nvs_open(NVS_NS, NVS_READONLY, &h) == ESP_OK) {
         size_t sz = sizeof(TftConfig);
         TftConfig tmp = {};
-        if (nvs_get_blob(h, "cfg", &tmp, &sz) == ESP_OK && sz == sizeof(TftConfig)) {
+        if (nvs_get_blob(h, "cfg2", &tmp, &sz) == ESP_OK && sz == sizeof(TftConfig)) {
             if (tmp.spi_freq_mhz != 10 && tmp.spi_freq_mhz != 20 && tmp.spi_freq_mhz != 40) tmp.spi_freq_mhz = 20;
             if (tmp.target_fps < 5 || tmp.target_fps > 20) tmp.target_fps = 15;
             if (tmp.rotation != 0 && tmp.rotation != 90 && tmp.rotation != 180 && tmp.rotation != 270) tmp.rotation = 90;
@@ -176,7 +176,7 @@ static void save_to_nvs_if_changed() {
     if (memcmp(&s_cfg, &s_saved_cfg, sizeof(TftConfig)) == 0) return;
     nvs_handle_t h;
     if (nvs_open(NVS_NS, NVS_READWRITE, &h) == ESP_OK) {
-        if (nvs_set_blob(h, "cfg", &s_cfg, sizeof(TftConfig)) == ESP_OK && nvs_commit(h) == ESP_OK) {
+        if (nvs_set_blob(h, "cfg2", &s_cfg, sizeof(TftConfig)) == ESP_OK && nvs_commit(h) == ESP_OK) {
             s_saved_cfg = s_cfg;
             ESP_LOGI(TAG, "TFT settings persisted to NVS");
         }
@@ -217,21 +217,47 @@ static esp_err_t init_ili9341_unlocked() {
     rst_cfg.pin_bit_mask = (1ULL << TFT_PIN_RST);
     rst_cfg.mode = GPIO_MODE_OUTPUT;
     gpio_config(&rst_cfg);
-    gpio_set_level(static_cast<gpio_num_t>(TFT_PIN_RST), 0);
-    vTaskDelay(pdMS_TO_TICKS(20));
     gpio_set_level(static_cast<gpio_num_t>(TFT_PIN_RST), 1);
-    vTaskDelay(pdMS_TO_TICKS(120));
+    vTaskDelay(pdMS_TO_TICKS(10));
+    gpio_set_level(static_cast<gpio_num_t>(TFT_PIN_RST), 0);
+    vTaskDelay(pdMS_TO_TICKS(25));
+    gpio_set_level(static_cast<gpio_num_t>(TFT_PIN_RST), 1);
+    vTaskDelay(pdMS_TO_TICKS(150));
 
     esp_lcd_panel_io_tx_param(s_io, 0x01, nullptr, 0); // SWRESET
-    vTaskDelay(pdMS_TO_TICKS(120));
+    vTaskDelay(pdMS_TO_TICKS(150));
+
+    // Full datasheet ILI9341 initialization sequence (power, VCOM, frame rate, gamma)
+    struct InitCmd { uint8_t cmd; uint8_t data[15]; uint8_t len; };
+    static const InitCmd kInitSeq[] = {
+        {0xEF, {0x03, 0x80, 0x02}, 3},
+        {0xCF, {0x00, 0xC1, 0x30}, 3},
+        {0xED, {0x64, 0x03, 0x12, 0x81}, 4},
+        {0xE8, {0x85, 0x00, 0x78}, 3},
+        {0xCB, {0x39, 0x2C, 0x00, 0x34, 0x02}, 5},
+        {0xF7, {0x20}, 1},
+        {0xEA, {0x00, 0x00}, 2},
+        {0xC0, {0x23}, 1},       // Power control VRH[5:0]
+        {0xC1, {0x10}, 1},       // Power control SAP[2:0];BT[3:0]
+        {0xC5, {0x3E, 0x28}, 2}, // VCM control
+        {0xC7, {0x86}, 1},       // VCM control 2
+        {0x3A, {0x55}, 1},       // Pixel Format: 16-bit RGB565
+        {0xB1, {0x00, 0x18}, 2}, // Frame Rate Control (79 Hz)
+        {0xB6, {0x08, 0x82, 0x27}, 3}, // Display Function Control
+        {0xF2, {0x00}, 1},       // 3Gamma Function Disable
+        {0x26, {0x01}, 1},       // Gamma curve selected
+        {0xE0, {0x0F, 0x31, 0x2B, 0x0C, 0x0E, 0x08, 0x4E, 0xF1, 0x37, 0x07, 0x10, 0x03, 0x0E, 0x09, 0x00}, 15},
+        {0xE1, {0x00, 0x0E, 0x14, 0x03, 0x11, 0x07, 0x31, 0xC1, 0x48, 0x08, 0x0F, 0x0C, 0x31, 0x36, 0x0F}, 15},
+    };
+    for (const auto &c : kInitSeq) {
+        esp_lcd_panel_io_tx_param(s_io, c.cmd, c.data, c.len);
+    }
+
+    ili9341_apply_madctl();
     esp_lcd_panel_io_tx_param(s_io, 0x11, nullptr, 0); // SLPOUT
     vTaskDelay(pdMS_TO_TICKS(120));
-
-    const uint8_t colmod = 0x55; // 16-bit RGB565
-    esp_lcd_panel_io_tx_param(s_io, 0x3A, &colmod, 1);
-    ili9341_apply_madctl();
     esp_lcd_panel_io_tx_param(s_io, 0x29, nullptr, 0); // DISPON
-    vTaskDelay(pdMS_TO_TICKS(20));
+    vTaskDelay(pdMS_TO_TICKS(30));
     return ESP_OK;
 }
 
@@ -362,16 +388,18 @@ static esp_err_t flush_framebuffer_unlocked() {
             if (err != ESP_OK) break;
         }
     } else if (s_io) {
-        // ILI9341 window + RAMWR
+        // ILI9341: set explicit CASET/RASET + RAMWR (0x2C) per 40-line DMA strip for rock-solid sync
         uint8_t caset[4] = {0, 0, (uint8_t)((w - 1) >> 8), (uint8_t)((w - 1) & 0xFF)};
-        uint8_t raset[4] = {0, 0, (uint8_t)((h - 1) >> 8), (uint8_t)((h - 1) & 0xFF)};
-        esp_lcd_panel_io_tx_param(s_io, 0x2A, caset, 4);
-        esp_lcd_panel_io_tx_param(s_io, 0x2B, raset, 4);
         for (uint16_t y = 0; y < h; y += DMA_STRIP_LINES) {
             uint16_t lines = (y + DMA_STRIP_LINES <= h) ? DMA_STRIP_LINES : (h - y);
+            uint16_t y_end = y + lines - 1;
+            uint8_t raset[4] = {(uint8_t)(y >> 8), (uint8_t)(y & 0xFF),
+                                (uint8_t)(y_end >> 8), (uint8_t)(y_end & 0xFF)};
             size_t bytes = static_cast<size_t>(w) * lines * sizeof(uint16_t);
             memcpy(s_dma_strip, s_fb + static_cast<size_t>(y) * w, bytes);
-            err = esp_lcd_panel_io_tx_color(s_io, (y == 0) ? 0x2C : 0x3C, s_dma_strip, bytes);
+            esp_lcd_panel_io_tx_param(s_io, 0x2A, caset, 4);
+            esp_lcd_panel_io_tx_param(s_io, 0x2B, raset, 4);
+            err = esp_lcd_panel_io_tx_color(s_io, 0x2C, s_dma_strip, bytes);
             if (err != ESP_OK) break;
         }
     }

@@ -2,6 +2,11 @@
 
 Todas as mudanças notáveis do projeto **ESP32CAM** serão documentadas neste arquivo.
 
+## [v1.1.1] — 2026-12-16
+
+### Corrigido
+- **Controlador padrão ILI9341 com sequência completa de inicialização** (power control `0xC0..0xC7`, VCOM, frame rate `0xB1`, display function `0xB6`, curvas gama `0xE0/0xE1` e `BGR=true`) + sincronização `CASET/RASET/RAMWR (0x2C)` por faixa DMA, eliminando tela piscando no display TFT 2,4" (ST7789 continua selecionável na interface web).
+
 ## [v1.1.0] — 2026-12-16 — TFT Display Integration
 
 ### Adicionado
