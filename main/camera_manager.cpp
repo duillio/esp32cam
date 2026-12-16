@@ -1,0 +1,576 @@
+#include "camera_manager.h"
+#include "board_config.h"
+#include "led_manager.h"
+
+#include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "esp_psram.h"
+#include "esp_heap_caps.h"
+#include "nvs_flash.h"
+#include "nvs.h"
+#include "cJSON.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+
+namespace CameraManager {
+
+static const char *TAG = "cam_mgr";
+static const char *NVS_NS = "cam_cfg";
+
+static SemaphoreHandle_t s_mutex = nullptr;
+static CameraSettings s_cfg = {};
+static CameraSettings s_saved_cfg = {};
+static CameraStats s_stats = {};
+static uint32_t s_consecutive_errors = 0;
+static int64_t s_last_stream_ts_us = 0;
+static std::vector<ResolutionInfo> s_resolutions;
+
+static CameraSettings default_settings() {
+    CameraSettings c = {};
+    c.framesize       = FRAMESIZE_VGA;    // 640x480 for rock-solid streaming stability
+    c.photo_framesize = FRAMESIZE_UXGA;   // 1600x1200 default photo (up to QSXGA 5MP available)
+    c.quality         = 12;
+    c.brightness      = 0;
+    c.contrast        = 0;
+    c.saturation      = 0;
+    c.sharpness       = 0;
+    c.special_effect  = 0;
+    c.wb_mode         = 0;
+    c.awb             = true;
+    c.awb_gain        = true;
+    c.aec             = true;
+    c.aec2            = true;
+    c.ae_level        = 0;
+    c.aec_value       = 300;
+    c.agc             = true;
+    c.agc_gain        = 0;
+    c.bpc             = true;
+    c.wpc             = true;
+    c.lenc            = true;
+    c.hmirror         = false;
+    c.vflip           = false;
+    c.xclk_mhz        = CAM_DEFAULT_XCLK_HZ / 1000000;
+    return c;
+}
+
+static void build_resolution_table(uint16_t pid) {
+    bool is_5mp = (pid == OV5640_PID);
+    s_resolutions = {
+        {"QVGA",  "QVGA (320x240)",        FRAMESIZE_QVGA,  320,  240,  true,  true},
+        {"VGA",   "VGA (640x480)",         FRAMESIZE_VGA,   640,  480,  true,  true},
+        {"SVGA",  "SVGA (800x600)",        FRAMESIZE_SVGA,  800,  600,  true,  true},
+        {"XGA",   "XGA (1024x768)",        FRAMESIZE_XGA,   1024, 768,  true,  true},
+        {"HD",    "HD (1280x720)",         FRAMESIZE_HD,    1280, 720,  true,  true},
+        {"SXGA",  "SXGA (1280x1024)",      FRAMESIZE_SXGA,  1280, 1024, true,  true},
+        {"UXGA",  "UXGA (1600x1200)",      FRAMESIZE_UXGA,  1600, 1200, true,  true},
+        {"FHD",   "Full HD (1920x1080)",   FRAMESIZE_FHD,   1920, 1080, false, is_5mp},
+        {"QXGA",  "QXGA (2048x1536)",      FRAMESIZE_QXGA,  2048, 1536, false, is_5mp},
+        {"QSXGA", "QSXGA / 5MP (2592x1944)", FRAMESIZE_QSXGA, 2592, 1944, false, is_5mp},
+    };
+}
+
+static void load_from_nvs() {
+    s_cfg = default_settings();
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READONLY, &h) == ESP_OK) {
+        size_t sz = sizeof(CameraSettings);
+        CameraSettings tmp = {};
+        if (nvs_get_blob(h, "settings", &tmp, &sz) == ESP_OK && sz == sizeof(CameraSettings)) {
+            if (tmp.xclk_mhz < 10 || tmp.xclk_mhz > 24) tmp.xclk_mhz = 20;
+            if (tmp.quality < 4 || tmp.quality > 63) tmp.quality = 12;
+            s_cfg = tmp;
+        }
+        nvs_close(h);
+    }
+    s_saved_cfg = s_cfg;
+}
+
+static void save_to_nvs_if_changed() {
+    if (memcmp(&s_cfg, &s_saved_cfg, sizeof(CameraSettings)) == 0) {
+        return; // Avoid redundant flash writes
+    }
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS, NVS_READWRITE, &h) == ESP_OK) {
+        if (nvs_set_blob(h, "settings", &s_cfg, sizeof(CameraSettings)) == ESP_OK &&
+            nvs_commit(h) == ESP_OK) {
+            s_saved_cfg = s_cfg;
+            ESP_LOGI(TAG, "Camera settings persisted to NVS");
+        }
+        nvs_close(h);
+    }
+}
+
+static void apply_to_sensor_unlocked(const CameraSettings &c) {
+    sensor_t *s = esp_camera_sensor_get();
+    if (!s) return;
+
+    if (s->set_framesize)      s->set_framesize(s, c.framesize);
+    if (s->set_quality)        s->set_quality(s, c.quality);
+    if (s->set_brightness)     s->set_brightness(s, c.brightness);
+    if (s->set_contrast)       s->set_contrast(s, c.contrast);
+    if (s->set_saturation)     s->set_saturation(s, c.saturation);
+    if (s->set_sharpness)      s->set_sharpness(s, c.sharpness);
+    if (s->set_special_effect) s->set_special_effect(s, c.special_effect);
+    if (s->set_whitebal)       s->set_whitebal(s, c.awb ? 1 : 0);
+    if (s->set_awb_gain)       s->set_awb_gain(s, c.awb_gain ? 1 : 0);
+    if (s->set_wb_mode)        s->set_wb_mode(s, c.wb_mode);
+    if (s->set_exposure_ctrl)  s->set_exposure_ctrl(s, c.aec ? 1 : 0);
+    if (s->set_aec2)           s->set_aec2(s, c.aec2 ? 1 : 0);
+    if (s->set_ae_level)       s->set_ae_level(s, c.ae_level);
+    if (s->set_aec_value)      s->set_aec_value(s, c.aec_value);
+    if (s->set_gain_ctrl)      s->set_gain_ctrl(s, c.agc ? 1 : 0);
+    if (s->set_agc_gain)       s->set_agc_gain(s, c.agc_gain);
+    if (s->set_bpc)            s->set_bpc(s, c.bpc ? 1 : 0);
+    if (s->set_wpc)            s->set_wpc(s, c.wpc ? 1 : 0);
+    if (s->set_lenc)           s->set_lenc(s, c.lenc ? 1 : 0);
+    if (s->set_hmirror)        s->set_hmirror(s, c.hmirror ? 1 : 0);
+    if (s->set_vflip)          s->set_vflip(s, c.vflip ? 1 : 0);
+}
+
+static esp_err_t init_hardware_unlocked() {
+    LedManager::set_status(LedManager::Status::CAMERA_INIT);
+
+    bool psram_ok = esp_psram_is_initialized();
+    size_t psram_size = psram_ok ? esp_psram_get_size() : 0;
+    s_stats.psram_available = psram_ok;
+
+    ESP_LOGI(TAG, "Initializing camera (PSRAM=%s, size=%u bytes, XCLK=%d MHz)",
+             psram_ok ? "OK" : "NOT FOUND", (unsigned)psram_size, s_cfg.xclk_mhz);
+
+    camera_config_t config = {};
+    config.pin_pwdn     = CAM_PIN_PWDN;
+    config.pin_reset    = CAM_PIN_RESET;
+    config.pin_xclk     = CAM_PIN_XCLK;
+    config.pin_sccb_sda = CAM_PIN_SIOD;
+    config.pin_sccb_scl = CAM_PIN_SIOC;
+
+    config.pin_d7       = CAM_PIN_Y9;
+    config.pin_d6       = CAM_PIN_Y8;
+    config.pin_d5       = CAM_PIN_Y7;
+    config.pin_d4       = CAM_PIN_Y6;
+    config.pin_d3       = CAM_PIN_Y5;
+    config.pin_d2       = CAM_PIN_Y4;
+    config.pin_d1       = CAM_PIN_Y3;
+    config.pin_d0       = CAM_PIN_Y2;
+    config.pin_vsync    = CAM_PIN_VSYNC;
+    config.pin_href     = CAM_PIN_HREF;
+    config.pin_pclk     = CAM_PIN_PCLK;
+
+    config.xclk_freq_hz = s_cfg.xclk_mhz * 1000000;
+    config.ledc_timer   = LEDC_TIMER_0;
+    config.ledc_channel = LEDC_CHANNEL_0;
+
+    config.pixel_format = PIXFORMAT_JPEG;
+    // Allocate buffer capable of high-res still capture when PSRAM is available
+    config.frame_size   = psram_ok ? FRAMESIZE_QSXGA : FRAMESIZE_SVGA;
+    config.jpeg_quality = s_cfg.quality;
+    config.fb_count     = psram_ok ? 2 : 1;
+    config.fb_location  = psram_ok ? CAMERA_FB_IN_PSRAM : CAMERA_FB_IN_DRAM;
+    config.grab_mode    = CAMERA_GRAB_LATEST;
+
+    esp_err_t err = esp_camera_init(&config);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "esp_camera_init failed: %s (0x%x)", esp_err_to_name(err), err);
+        s_stats.initialized = false;
+        snprintf(s_stats.sensor_name, sizeof(s_stats.sensor_name), "NOT DETECTED");
+        build_resolution_table(0);
+        LedManager::set_status(LedManager::Status::ERROR);
+        return err;
+    }
+
+    sensor_t *s = esp_camera_sensor_get();
+    if (!s) {
+        ESP_LOGE(TAG, "Camera sensor handle is null after init");
+        esp_camera_deinit();
+        s_stats.initialized = false;
+        LedManager::set_status(LedManager::Status::ERROR);
+        return ESP_FAIL;
+    }
+
+    s_stats.sensor_pid = s->id.PID;
+    s_stats.sensor_ver = s->id.VER;
+    s_stats.is_ov5640  = (s->id.PID == OV5640_PID);
+
+    if (s_stats.is_ov5640) {
+        snprintf(s_stats.sensor_name, sizeof(s_stats.sensor_name), "OV5640 (5MP)");
+        ESP_LOGI(TAG, "OV5640 sensor validated! PID=0x%04X VER=0x%02X MIDH=0x%02X MIDL=0x%02X",
+                 s->id.PID, s->id.VER, s->id.MIDH, s->id.MIDL);
+    } else {
+        snprintf(s_stats.sensor_name, sizeof(s_stats.sensor_name), "PID_0x%04X", s->id.PID);
+        ESP_LOGW(TAG, "Unexpected camera sensor PID=0x%04X (expected OV5640 0x%04X)",
+                 s->id.PID, OV5640_PID);
+    }
+
+    build_resolution_table(s->id.PID);
+
+    // Apply user/default settings (which sets active streaming framesize to VGA)
+    apply_to_sensor_unlocked(s_cfg);
+
+    // Warm-up capture test
+    camera_fb_t *fb = esp_camera_fb_get();
+    if (fb) {
+        ESP_LOGI(TAG, "Initial test frame captured: %ux%u, %u bytes JPEG",
+                 fb->width, fb->height, (unsigned)fb->len);
+        esp_camera_fb_return(fb);
+    } else {
+        ESP_LOGW(TAG, "Initial warm-up frame returned null (sensor may still be stabilizing)");
+    }
+
+    s_stats.initialized = true;
+    s_consecutive_errors = 0;
+    return ESP_OK;
+}
+
+esp_err_t init() {
+    if (!s_mutex) {
+        s_mutex = xSemaphoreCreateMutex();
+    }
+    load_from_nvs();
+    if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(2000)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+    esp_err_t err = init_hardware_unlocked();
+    xSemaphoreGive(s_mutex);
+    return err;
+}
+
+esp_err_t deinit() {
+    if (!s_mutex) return ESP_OK;
+    if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(2000)) != pdTRUE) return ESP_ERR_TIMEOUT;
+    if (s_stats.initialized) {
+        esp_camera_deinit();
+        s_stats.initialized = false;
+    }
+    xSemaphoreGive(s_mutex);
+    return ESP_OK;
+}
+
+esp_err_t reinit() {
+    if (!s_mutex) return ESP_ERR_INVALID_STATE;
+    if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(3000)) != pdTRUE) return ESP_ERR_TIMEOUT;
+    if (s_stats.initialized) {
+        esp_camera_deinit();
+        s_stats.initialized = false;
+    }
+    vTaskDelay(pdMS_TO_TICKS(150));
+    s_stats.recoveries++;
+    esp_err_t err = init_hardware_unlocked();
+    xSemaphoreGive(s_mutex);
+    return err;
+}
+
+bool is_ready() {
+    return s_stats.initialized;
+}
+
+CameraSettings get_settings() {
+    CameraSettings c = s_cfg;
+    if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+        c = s_cfg;
+        xSemaphoreGive(s_mutex);
+    }
+    return c;
+}
+
+CameraStats get_stats() {
+    CameraStats st = s_stats;
+    if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+        st = s_stats;
+        // Decay current FPS to 0 if no stream frame for >2s
+        if (s_stats.active_stream_clients == 0 ||
+            (esp_timer_get_time() - s_last_stream_ts_us) > 2000000LL) {
+            st.fps_current = 0.0f;
+        }
+        xSemaphoreGive(s_mutex);
+    }
+    return st;
+}
+
+esp_err_t apply_settings(const CameraSettings &settings, bool persist) {
+    if (!s_mutex || xSemaphoreTake(s_mutex, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+    bool xclk_changed = (settings.xclk_mhz != s_cfg.xclk_mhz);
+    s_cfg = settings;
+    if (s_cfg.quality < 4) s_cfg.quality = 4;
+    if (s_cfg.quality > 63) s_cfg.quality = 63;
+    if (s_cfg.xclk_mhz < 10) s_cfg.xclk_mhz = 10;
+    if (s_cfg.xclk_mhz > 24) s_cfg.xclk_mhz = 24;
+
+    if (s_stats.initialized) {
+        if (xclk_changed) {
+            esp_camera_deinit();
+            s_stats.initialized = false;
+            vTaskDelay(pdMS_TO_TICKS(100));
+            init_hardware_unlocked();
+        } else {
+            apply_to_sensor_unlocked(s_cfg);
+        }
+    }
+    if (persist) {
+        save_to_nvs_if_changed();
+    }
+    xSemaphoreGive(s_mutex);
+    return ESP_OK;
+}
+
+esp_err_t apply_preset(const char *preset_name, bool persist) {
+    if (!preset_name) return ESP_ERR_INVALID_ARG;
+    CameraSettings c = get_settings();
+    if (strcmp(preset_name, "performance") == 0) {
+        c.framesize = FRAMESIZE_VGA;
+        c.photo_framesize = FRAMESIZE_HD;
+        c.quality = 18;
+    } else if (strcmp(preset_name, "balanced") == 0) {
+        c.framesize = FRAMESIZE_SVGA;
+        c.photo_framesize = FRAMESIZE_UXGA;
+        c.quality = 12;
+    } else if (strcmp(preset_name, "high_quality") == 0) {
+        c.framesize = FRAMESIZE_HD;
+        c.photo_framesize = FRAMESIZE_QSXGA;
+        c.quality = 8;
+    } else {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return apply_settings(c, persist);
+}
+
+esp_err_t restore_defaults(bool persist) {
+    return apply_settings(default_settings(), persist);
+}
+
+camera_fb_t *capture_frame() {
+    if (!s_stats.initialized || !s_mutex) return nullptr;
+    if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(1000)) != pdTRUE) {
+        return nullptr;
+    }
+
+    int64_t t0 = esp_timer_get_time();
+    camera_fb_t *fb = esp_camera_fb_get();
+    int64_t dt_us = esp_timer_get_time() - t0;
+
+    if (!fb || fb->len == 0) {
+        if (fb) esp_camera_fb_return(fb);
+        s_stats.capture_errors++;
+        s_consecutive_errors++;
+        ESP_LOGW(TAG, "Frame capture failed (consecutive=%lu)", (unsigned long)s_consecutive_errors);
+        if (s_consecutive_errors >= 5) {
+            ESP_LOGW(TAG, "Triggering controlled camera recovery...");
+            esp_camera_deinit();
+            s_stats.initialized = false;
+            vTaskDelay(pdMS_TO_TICKS(150));
+            s_stats.recoveries++;
+            init_hardware_unlocked();
+        }
+        xSemaphoreGive(s_mutex);
+        return nullptr;
+    }
+
+    s_consecutive_errors = 0;
+    s_stats.frames_captured++;
+    s_stats.last_frame_ms = dt_us / 1000;
+    xSemaphoreGive(s_mutex);
+    return fb;
+}
+
+void return_fb(camera_fb_t *fb) {
+    if (fb) {
+        esp_camera_fb_return(fb);
+    }
+}
+
+esp_err_t capture_photo_jpeg(uint8_t **out_buf, size_t *out_len, framesize_t *override_fs) {
+    if (!out_buf || !out_len) return ESP_ERR_INVALID_ARG;
+    *out_buf = nullptr;
+    *out_len = 0;
+    if (!s_stats.initialized || !s_mutex) return ESP_ERR_INVALID_STATE;
+
+    if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(2500)) != pdTRUE) {
+        return ESP_ERR_TIMEOUT;
+    }
+
+    framesize_t target_fs = override_fs ? *override_fs : s_cfg.photo_framesize;
+    bool switched = false;
+    sensor_t *s = esp_camera_sensor_get();
+
+    if (s && target_fs != s_cfg.framesize && s->set_framesize) {
+        if (s->set_framesize(s, target_fs) == 0) {
+            switched = true;
+            // Drop 1 warm-up frame so AEC/AWB and JPEG buffer adapt to new resolution
+            camera_fb_t *warm = esp_camera_fb_get();
+            if (warm) esp_camera_fb_return(warm);
+            vTaskDelay(pdMS_TO_TICKS(40));
+        }
+    }
+
+    camera_fb_t *fb = esp_camera_fb_get();
+    esp_err_t err = ESP_OK;
+
+    if (!fb || fb->len == 0) {
+        if (fb) esp_camera_fb_return(fb);
+        s_stats.capture_errors++;
+        err = ESP_FAIL;
+    } else {
+        uint8_t *copy = static_cast<uint8_t *>(heap_caps_malloc(fb->len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (!copy) {
+            copy = static_cast<uint8_t *>(malloc(fb->len));
+        }
+        if (!copy) {
+            err = ESP_ERR_NO_MEM;
+        } else {
+            memcpy(copy, fb->buf, fb->len);
+            *out_buf = copy;
+            *out_len = fb->len;
+            s_stats.frames_captured++;
+        }
+        esp_camera_fb_return(fb);
+    }
+
+    if (switched && s && s->set_framesize) {
+        s->set_framesize(s, s_cfg.framesize);
+    }
+
+    xSemaphoreGive(s_mutex);
+    return err;
+}
+
+void stream_client_enter() {
+    if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+        s_stats.active_stream_clients++;
+        LedManager::set_status(LedManager::Status::STREAMING);
+        xSemaphoreGive(s_mutex);
+    }
+}
+
+void stream_client_exit() {
+    if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+        if (s_stats.active_stream_clients > 0) {
+            s_stats.active_stream_clients--;
+        }
+        if (s_stats.active_stream_clients == 0) {
+            LedManager::set_status(LedManager::Status::OPERATIONAL);
+        }
+        xSemaphoreGive(s_mutex);
+    }
+}
+
+int get_stream_client_count() {
+    return s_stats.active_stream_clients;
+}
+
+void record_stream_frame(int64_t frame_duration_us) {
+    if (frame_duration_us <= 0) return;
+    float fps = 1000000.0f / static_cast<float>(frame_duration_us);
+    if (fps > 60.0f) fps = 60.0f;
+    if (s_mutex && xSemaphoreTake(s_mutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+        s_stats.fps_current = fps;
+        s_stats.fps_avg = (s_stats.fps_avg <= 0.1f) ? fps : (s_stats.fps_avg * 0.85f + fps * 0.15f);
+        s_last_stream_ts_us = esp_timer_get_time();
+        xSemaphoreGive(s_mutex);
+    }
+}
+
+const std::vector<ResolutionInfo> &get_resolutions() {
+    if (s_resolutions.empty()) {
+        build_resolution_table(s_stats.sensor_pid);
+    }
+    return s_resolutions;
+}
+
+bool framesize_from_name(const char *name, framesize_t &out_fs) {
+    if (!name) return false;
+    for (const auto &r : get_resolutions()) {
+        if (strcasecmp(r.id, name) == 0) {
+            out_fs = r.framesize;
+            return true;
+        }
+    }
+    return false;
+}
+
+const char *framesize_to_name(framesize_t fs) {
+    for (const auto &r : get_resolutions()) {
+        if (r.framesize == fs) return r.id;
+    }
+    return "VGA";
+}
+
+std::string get_capabilities_json() {
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "initialized", s_stats.initialized);
+    cJSON_AddBoolToObject(root, "is_ov5640", s_stats.is_ov5640);
+    cJSON_AddStringToObject(root, "sensor", s_stats.sensor_name);
+    cJSON_AddNumberToObject(root, "pid", s_stats.sensor_pid);
+    cJSON_AddBoolToObject(root, "psram", s_stats.psram_available);
+    cJSON_AddNumberToObject(root, "max_stream_clients", MAX_STREAM_CLIENTS);
+
+    cJSON *stream_res = cJSON_CreateArray();
+    cJSON *photo_res = cJSON_CreateArray();
+    for (const auto &r : get_resolutions()) {
+        if (r.stream_supported) {
+            cJSON *item = cJSON_CreateObject();
+            cJSON_AddStringToObject(item, "id", r.id);
+            cJSON_AddStringToObject(item, "label", r.label);
+            cJSON_AddNumberToObject(item, "width", r.width);
+            cJSON_AddNumberToObject(item, "height", r.height);
+            cJSON_AddItemToArray(stream_res, item);
+        }
+        if (r.photo_supported) {
+            cJSON *item = cJSON_CreateObject();
+            cJSON_AddStringToObject(item, "id", r.id);
+            cJSON_AddStringToObject(item, "label", r.label);
+            cJSON_AddNumberToObject(item, "width", r.width);
+            cJSON_AddNumberToObject(item, "height", r.height);
+            cJSON_AddItemToArray(photo_res, item);
+        }
+    }
+    cJSON_AddItemToObject(root, "stream_resolutions", stream_res);
+    cJSON_AddItemToObject(root, "photo_resolutions", photo_res);
+
+    sensor_t *s = esp_camera_sensor_get();
+    cJSON *ctrls = cJSON_CreateObject();
+    cJSON_AddBoolToObject(ctrls, "brightness", s && s->set_brightness != nullptr);
+    cJSON_AddBoolToObject(ctrls, "contrast", s && s->set_contrast != nullptr);
+    cJSON_AddBoolToObject(ctrls, "saturation", s && s->set_saturation != nullptr);
+    cJSON_AddBoolToObject(ctrls, "sharpness", s && s->set_sharpness != nullptr);
+    cJSON_AddBoolToObject(ctrls, "aec", s && s->set_exposure_ctrl != nullptr);
+    cJSON_AddBoolToObject(ctrls, "aec2", s && s->set_aec2 != nullptr);
+    cJSON_AddBoolToObject(ctrls, "ae_level", s && s->set_ae_level != nullptr);
+    cJSON_AddBoolToObject(ctrls, "aec_value", s && s->set_aec_value != nullptr);
+    cJSON_AddBoolToObject(ctrls, "agc", s && s->set_gain_ctrl != nullptr);
+    cJSON_AddBoolToObject(ctrls, "agc_gain", s && s->set_agc_gain != nullptr);
+    cJSON_AddBoolToObject(ctrls, "awb", s && s->set_whitebal != nullptr);
+    cJSON_AddBoolToObject(ctrls, "wb_mode", s && s->set_wb_mode != nullptr);
+    cJSON_AddBoolToObject(ctrls, "hmirror", s && s->set_hmirror != nullptr);
+    cJSON_AddBoolToObject(ctrls, "vflip", s && s->set_vflip != nullptr);
+    cJSON_AddBoolToObject(ctrls, "lenc", s && s->set_lenc != nullptr);
+    cJSON_AddBoolToObject(ctrls, "special_effect", s && s->set_special_effect != nullptr);
+    cJSON_AddBoolToObject(ctrls, "bpc", s && s->set_bpc != nullptr);
+    cJSON_AddBoolToObject(ctrls, "wpc", s && s->set_wpc != nullptr);
+    cJSON_AddItemToObject(root, "controls", ctrls);
+
+    char *raw = cJSON_PrintUnformatted(root);
+    std::string out = raw ? raw : "{}";
+    if (raw) cJSON_free(raw);
+    cJSON_Delete(root);
+    return out;
+}
+
+esp_err_t factory_reset() {
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        nvs_erase_all(h);
+        nvs_commit(h);
+        nvs_close(h);
+    }
+    s_cfg = default_settings();
+    s_saved_cfg = s_cfg;
+    return err;
+}
+
+} // namespace CameraManager

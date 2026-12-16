@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ESP32CAM — Smart IP Camera</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <!-- Auth Overlay -->
+  <div id="auth-overlay" class="overlay hidden">
+    <div class="auth-card">
+      <div class="brand-row">
+        <svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+          <circle cx="12" cy="13" r="4"/>
+        </svg>
+        <div>
+          <h1>ESP32CAM</h1>
+          <p class="muted">ESP32-S3 N16R8 &bull; OV5640 5MP</p>
+        </div>
+      </div>
+      <div id="ap-setup-banner" class="alert-banner info hidden">
+        Modo de configuração <strong>ESP32CAM-SETUP</strong> ativo. Utilize a senha inicial exibida no monitor serial.
+      </div>
+      <form id="login-form">
+        <div class="field">
+          <label for="login-user">Usuário</label>
+          <input id="login-user" type="text" value="admin" readonly>
+        </div>
+        <div class="field">
+          <label for="login-pass">Senha Administrativa</label>
+          <input id="login-pass" type="password" placeholder="Digite a senha" autocomplete="current-password" required>
+        </div>
+        <div id="login-error" class="error-text hidden"></div>
+        <button type="submit" class="btn btn-primary btn-full">Entrar</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Confirmation Modal -->
+  <div id="confirm-modal" class="overlay hidden">
+    <div class="modal-card">
+      <h3 id="confirm-title">Confirmar ação</h3>
+      <p id="confirm-message" class="muted"></p>
+      <div class="modal-actions">
+        <button id="confirm-cancel" class="btn btn-secondary">Cancelar</button>
+        <button id="confirm-ok" class="btn btn-danger">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Lightbox Modal -->
+  <div id="lightbox-modal" class="overlay hidden">
+    <div class="lightbox-card">
+      <div class="lightbox-header">
+        <span id="lightbox-title"></span>
+        <div class="lightbox-actions">
+          <a id="lightbox-download" class="btn btn-primary btn-sm" download>Baixar</a>
+          <button id="lightbox-close" class="btn btn-secondary btn-sm">Fechar</button>
+        </div>
+      </div>
+      <img id="lightbox-img" alt="Fotografia capturada">
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- App Shell -->
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="logo">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+            <circle cx="12" cy="13" r="4"/>
+          </svg>
+          <span>ESP32CAM</span>
+        </div>
+        <span id="header-badge" class="pill pill-muted">Conectando...</span>
+      </div>
+      <div class="topbar-right">
+        <span id="header-ip" class="mono muted"></span>
+        <span id="header-rssi" class="mono muted"></span>
+        <button id="btn-logout" class="btn btn-ghost btn-sm" title="Sair">Sair</button>
+      </div>
+    </header>
+
+    <div id="default-pwd-banner" class="alert-banner warn hidden">
+      Você está usando a senha inicial gerada automaticamente. Altere-a na aba <strong>Administração</strong>.
+    </div>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="live" role="tab">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+        <span>Live Camera</span>
+      </button>
+      <button class="tab" data-tab="gallery" role="tab">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+        <span>Galeria</span>
+      </button>
+      <button class="tab" data-tab="camera" role="tab">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>Câmera</span>
+      </button>
+      <button class="tab" data-tab="monitor" role="tab">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        <span>Monitoramento</span>
+      </button>
+      <button class="tab" data-tab="network" role="tab">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+        <span>Rede</span>
+      </button>
+      <button class="tab" data-tab="admin" role="tab">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+        <span>Administração</span>
+      </button>
+    </nav>
+
+    <main class="content">
+      <!-- TAB 1: LIVE CAMERA -->
+      <section id="tab-live" class="tab-panel active">
+        <div class="live-layout">
+          <div class="video-card">
+            <div class="video-hud">
+              <span id="live-indicator" class="live-pill offline"><span class="dot"></span>PAUSADO</span>
+              <div class="hud-metrics">
+                <span id="hud-res" class="chip">VGA</span>
+                <span id="hud-fps" class="chip">0.0 FPS</span>
+                <span id="hud-lat" class="chip">-- ms</span>
+              </div>
+            </div>
+            <div id="video-stage" class="video-stage">
+              <img id="stream-img" alt="Transmissão ao vivo ESP32CAM" class="hidden">
+              <div id="stream-placeholder" class="stream-placeholder">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                  <polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/>
+                </svg>
+                <p>Clique em <strong>Iniciar Transmissão</strong> para visualizar o vídeo em tempo real</p>
+              </div>
+            </div>
+            <div class="video-toolbar">
+              <div class="btn-group">
+                <button id="btn-stream-start" class="btn btn-primary">Iniciar Transmissão</button>
+                <button id="btn-stream-stop" class="btn btn-secondary" disabled>Pausar</button>
+                <button id="btn-capture-photo" class="btn btn-accent">Capturar Foto</button>
+                <button id="btn-fullscreen" class="btn btn-secondary">Tela Cheia</button>
+              </div>
+            </div>
+          </div>
+
+          <aside class="quick-controls card">
+            <h3>Controles Rápidos</h3>
+
+            <div class="field">
+              <label>Perfil de Qualidade</label>
+              <div class="preset-grid">
+                <button class="btn btn-secondary btn-sm preset-btn" data-preset="performance">Performance</button>
+                <button class="btn btn-secondary btn-sm preset-btn" data-preset="balanced">Balanceado</button>
+                <button class="btn btn-secondary btn-sm preset-btn" data-preset="high_quality">Alta Qualidade</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="quick-stream-res">Resolução do Streaming</label>
+              <select id="quick-stream-res"></select>
+            </div>
+
+            <div class="field">
+              <label for="quick-photo-res">Resolução da Fotografia</label>
+              <select id="quick-photo-res"></select>
+            </div>
+
+            <div class="field">
+              <label for="quick-quality">Qualidade JPEG <span id="val-quick-quality" class="mono">12</span> <small class="muted">(menor = melhor)</small></label>
+              <input id="quick-quality" type="range" min="4" max="40" value="12">
+            </div>
+
+            <div class="field">
+              <label for="digital-zoom">Zoom Digital <span id="val-zoom" class="mono">1.0x</span></label>
+              <input id="digital-zoom" type="range" min="1" max="4" step="0.1" value="1">
+            </div>
+
+            <div class="toggle-row">
+              <label class="switch-label">
+                <input id="quick-hmirror" type="checkbox">
+                <span>Espelhamento Horizontal</span>
+              </label>
+              <label class="switch-label">
+                <input id="quick-vflip" type="checkbox">
+                <span>Inversão Vertical</span>
+              </label>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- TAB 2: GALLERY -->
+      <section id="tab-gallery" class="tab-panel">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Galeria de Fotografias</h3>
+              <p id="sd-status-text" class="muted">Verificando microSD...</p>
+            </div>
+            <div class="btn-group">
+              <button id="btn-gallery-capture" class="btn btn-primary">Nova Fotografia</button>
+              <button id="btn-gallery-refresh" class="btn btn-secondary">Atualizar</button>
+            </div>
+          </div>
+          <div id="sd-usage-wrap" class="progress-wrap hidden">
+            <div class="progress-bar"><div id="sd-usage-bar" class="progress-fill"></div></div>
+            <span id="sd-usage-label" class="mono muted"></span>
+          </div>
+          <div id="no-sd-notice" class="alert-banner info hidden">
+            Nenhum cartão microSD detectado. Clique em <strong>Nova Fotografia</strong> para capturar e baixar diretamente pelo navegador.
+          </div>
+          <div id="gallery-grid" class="gallery-grid"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: CAMERA SETTINGS -->
+      <section id="tab-camera" class="tab-panel">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3>Configurações do Sensor OV5640</h3>
+              <p class="muted">As alterações são aplicadas em tempo real e persistidas na NVS com proteção contra gravações excessivas.</p>
+            </div>
+            <div class="btn-group">
+              <button id="btn-cam-defaults" class="btn btn-secondary">Restaurar Padrões</button>
+              <button id="btn-cam-save" class="btn btn-primary">Salvar na NVS</button>
+            </div>
+          </div>
+
+          <div class="settings-grid">
+            <div class="field" data-ctrl="framesize">
+              <label for="cfg-framesize">Resolução de Streaming</label>
+              <select id="cfg-framesize"></select>
+            </div>
+            <div class="field" data-ctrl="photo_framesize">
+              <label for="cfg-photo-framesize">Resolução de Fotografia</label>
+              <select id="cfg-photo-framesize"></select>
+            </div>
+            <div class="field" data-ctrl="quality">
+              <label for="cfg-quality">Qualidade JPEG <span id="val-cfg-quality" class="mono">12</span></label>
+              <input id="cfg-quality" type="range" min="4" max="63" value="12">
+            </div>
+            <div class="field" data-ctrl="brightness">
+              <label for="cfg-brightness">Brilho <span id="val-cfg-brightness" class="mono">0</span></label>
+              <input id="cfg-brightness" type="range" min="-3" max="3" value="0">
+            </div>
+            <div class="field" data-ctrl="contrast">
+              <label for="cfg-contrast">Contraste <span id="val-cfg-contrast" class="mono">0</span></label>
+              <input id="cfg-contrast" type="range" min="-3" max="3" value="0">
+            </div>
+            <div class="field" data-ctrl="saturation">
+              <label for="cfg-saturation">Saturação <span id="val-cfg-saturation" class="mono">0</span></label>
+              <input id="cfg-saturation" type="range" min="-4" max="4" value="0">
+            </div>
+            <div class="field" data-ctrl="sharpness">
+              <label for="cfg-sharpness">Nitidez <span id="val-cfg-sharpness" class="mono">0</span></label>
+              <input id="cfg-sharpness" type="range" min="-3" max="3" value="0">
+            </div>
+            <div class="field" data-ctrl="ae_level">
+              <label for="cfg-ae-level">Compensação de Exposição <span id="val-cfg-ae-level" class="mono">0</span></label>
+              <input id="cfg-ae-level" type="range" min="-5" max="5" value="0">
+            </div>
+            <div class="field" data-ctrl="aec_value">
+              <label for="cfg-aec-value">Exposição Manual <span id="val-cfg-aec-value" class="mono">300</span></label>
+              <input id="cfg-aec-value" type="range" min="0" max="1200" step="10" value="300">
+            </div>
+            <div class="field" data-ctrl="agc_gain">
+              <label for="cfg-agc-gain">Ganho Manual <span id="val-cfg-agc-gain" class="mono">0</span></label>
+              <input id="cfg-agc-gain" type="range" min="0" max="30" value="0">
+            </div>
+            <div class="field" data-ctrl="wb_mode">
+              <label for="cfg-wb-mode">Balanço de Branco</label>
+              <select id="cfg-wb-mode">
+                <option value="0">Automático</option>
+                <option value="1">Ensolarado</option>
+                <option value="2">Nublado</option>
+                <option value="3">Escritório</option>
+                <option value="4">Residencial</option>
+              </select>
+            </div>
+            <div class="field" data-ctrl="special_effect">
+              <label for="cfg-effect">Efeito de Imagem</label>
+              <select id="cfg-effect">
+                <option value="0">Nenhum</option>
+                <option value="1">Negativo</option>
+                <option value="2">Escala de Cinza</option>
+                <option value="3">Tom Vermelho</option>
+                <option value="4">Tom Verde</option>
+                <option value="5">Tom Azul</option>
+                <option value="6">Sépia</option>
+              </select>
+            </div>
+            <div class="field" data-ctrl="xclk_mhz">
+              <label for="cfg-xclk">XCLK Diagnóstico (MHz) <span id="val-cfg-xclk" class="mono">20</span></label>
+              <input id="cfg-xclk" type="range" min="10" max="24" value="20">
+            </div>
+          </div>
+
+          <div class="switches-grid">
+            <label class="switch-label" data-ctrl="aec"><input id="cfg-aec" type="checkbox" checked><span>Exposição Automática (AEC)</span></label>
+            <label class="switch-label" data-ctrl="aec2"><input id="cfg-aec2" type="checkbox" checked><span>AEC DSP</span></label>
+            <label class="switch-label" data-ctrl="agc"><input id="cfg-agc" type="checkbox" checked><span>Ganho Automático (AGC)</span></label>
+            <label class="switch-label" data-ctrl="awb"><input id="cfg-awb" type="checkbox" checked><span>Balanço de Branco Auto (AWB)</span></label>
+            <label class="switch-label" data-ctrl="hmirror"><input id="cfg-hmirror" type="checkbox"><span>Espelhamento Horizontal</span></label>
+            <label class="switch-label" data-ctrl="vflip"><input id="cfg-vflip" type="checkbox"><span>Inversão Vertical</span></label>
+            <label class="switch-label" data-ctrl="lenc"><input id="cfg-lenc" type="checkbox" checked><span>Correção de Lente (LENC)</span></label>
+            <label class="switch-label" data-ctrl="bpc"><input id="cfg-bpc" type="checkbox" checked><span>Correção Pixels Pretos (BPC)</span></label>
+            <label class="switch-label" data-ctrl="wpc"><input id="cfg-wpc" type="checkbox" checked><span>Correção Pixels Brancos (WPC)</span></label>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: SYSTEM MONITORING -->
+      <section id="tab-monitor" class="tab-panel">
+        <div class="kpi-grid">
+          <div class="kpi-card"><span class="kpi-label">Processador</span><strong id="mon-cpu">--</strong><small id="mon-cpu-sub" class="muted">--</small></div>
+          <div class="kpi-card"><span class="kpi-label">Câmera</span><strong id="mon-cam">--</strong><small id="mon-cam-sub" class="muted">--</small></div>
+          <div class="kpi-card"><span class="kpi-label">Firmware</span><strong id="mon-fw">--</strong><small id="mon-fw-sub" class="muted">--</small></div>
+          <div class="kpi-card"><span class="kpi-label">Temperatura</span><strong id="mon-temp">--</strong><small id="mon-uptime" class="muted">Uptime: --</small></div>
+          <div class="kpi-card"><span class="kpi-label">RAM Interna Livre</span><strong id="mon-heap">--</strong><small id="mon-heap-sub" class="muted">--</small></div>
+          <div class="kpi-card"><span class="kpi-label">PSRAM Livre</span><strong id="mon-psram">--</strong><small id="mon-psram-sub" class="muted">--</small></div>
+          <div class="kpi-card"><span class="kpi-label">Flash / microSD</span><strong id="mon-flash">--</strong><small id="mon-sd" class="muted">--</small></div>
+          <div class="kpi-card"><span class="kpi-label">Streaming / FPS</span><strong id="mon-fps">--</strong><small id="mon-frames" class="muted">--</small></div>
+          <div class="kpi-card"><span class="kpi-label">Rede Wi-Fi</span><strong id="mon-wifi-ip">--</strong><small id="mon-wifi-sub" class="muted">--</small></div>
+          <div class="kpi-card"><span class="kpi-label">Endereço MAC / Sinal</span><strong id="mon-mac">--</strong><small id="mon-rssi" class="muted">--</small></div>
+        </div>
+
+        <div class="charts-grid">
+          <div class="card chart-card">
+            <h4>FPS em Tempo Real</h4>
+            <canvas id="chart-fps" width="380" height="140"></canvas>
+          </div>
+          <div class="card chart-card">
+            <h4>Memória RAM Livre (KB)</h4>
+            <canvas id="chart-mem" width="380" height="140"></canvas>
+          </div>
+          <div class="card chart-card">
+            <h4>Intensidade Wi-Fi (dBm)</h4>
+            <canvas id="chart-rssi" width="380" height="140"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: NETWORK -->
+      <section id="tab-network" class="tab-panel">
+        <div class="two-col">
+          <div class="card">
+            <div class="card-header">
+              <h3>Redes Wi-Fi Disponíveis</h3>
+              <button id="btn-wifi-scan" class="btn btn-secondary btn-sm">Buscar Redes</button>
+            </div>
+            <div id="wifi-list" class="wifi-list">
+              <p class="muted">Clique em "Buscar Redes" para listar redes 2.4 GHz próximas.</p>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Configuração de Rede, mDNS e NTP</h3>
+            <form id="wifi-form">
+              <div class="field">
+                <label for="net-ssid">SSID da Rede Wi-Fi</label>
+                <input id="net-ssid" type="text" placeholder="Nome da rede Wi-Fi">
+              </div>
+              <div class="field">
+                <label for="net-pass">Senha Wi-Fi</label>
+                <input id="net-pass" type="password" placeholder="Deixe vazio para manter atual">
+              </div>
+              <div class="field">
+                <label class="switch-label">
+                  <input id="net-static" type="checkbox">
+                  <span>Usar IP Estático (desmarcado = DHCP)</span>
+                </label>
+              </div>
+              <div id="static-ip-fields" class="settings-grid hidden">
+                <div class="field"><label for="net-ip">IP Estático</label><input id="net-ip" type="text" placeholder="192.168.1.50"></div>
+                <div class="field"><label for="net-gw">Gateway</label><input id="net-gw" type="text" placeholder="192.168.1.1"></div>
+                <div class="field"><label for="net-mask">Máscara</label><input id="net-mask" type="text" value="255.255.255.0"></div>
+                <div class="field"><label for="net-dns">DNS</label><input id="net-dns" type="text" value="8.8.8.8"></div>
+              </div>
+              <div class="settings-grid">
+                <div class="field">
+                  <label for="net-host">Hostname (mDNS: <span id="mdns-preview" class="mono">esp32cam.local</span>)</label>
+                  <input id="net-host" type="text" value="esp32cam">
+                </div>
+                <div class="field">
+                  <label for="net-ntp">Servidor NTP</label>
+                  <input id="net-ntp" type="text" value="pool.ntp.org">
+                </div>
+                <div class="field">
+                  <label for="net-tz">Fuso Horário (POSIX TZ)</label>
+                  <select id="net-tz">
+                    <option value="BRT3">América/São Paulo (UTC-3)</option>
+                    <option value="AMT4">América/Manaus (UTC-4)</option>
+                    <option value="UTC0">UTC (UTC+0)</option>
+                    <option value="EST5EDT,M3.2.0,M11.1.0">US Eastern (EST/EDT)</option>
+                    <option value="CET-1CEST,M3.5.0,M10.5.0/3">Europa Central (CET)</option>
+                  </select>
+                </div>
+              </div>
+              <button type="submit" class="btn btn-primary">Salvar e Conectar</button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 6: ADMINISTRATION -->
+      <section id="tab-admin" class="tab-panel">
+        <div class="two-col">
+          <div class="card">
+            <h3>Segurança — Alterar Senha</h3>
+            <form id="pwd-form">
+              <div class="field"><label for="pwd-current">Senha Atual</label><input id="pwd-current" type="password" required></div>
+              <div class="field"><label for="pwd-new">Nova Senha (mín. 8 caracteres)</label><input id="pwd-new" type="password" minlength="8" required></div>
+              <div class="field"><label for="pwd-confirm">Confirmar Nova Senha</label><input id="pwd-confirm" type="password" minlength="8" required></div>
+              <button type="submit" class="btn btn-primary">Atualizar Senha</button>
+            </form>
+          </div>
+
+          <div class="card">
+            <h3>LED RGB Integrado (WS2812 — GPIO48)</h3>
+            <div class="field">
+              <label class="switch-label">
+                <input id="led-enabled" type="checkbox" checked>
+                <span>Ativar LED indicador de status</span>
+              </label>
+            </div>
+            <div class="settings-grid">
+              <div class="field">
+                <label for="led-mode">Modo</label>
+                <select id="led-mode">
+                  <option value="auto">Automático (Status do Sistema)</option>
+                  <option value="manual">Cor Manual</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="led-color">Cor Manual</label>
+                <input id="led-color" type="color" value="#00dc3c">
+              </div>
+              <div class="field">
+                <label for="led-bright">Brilho <span id="val-led-bright" class="mono">25%</span></label>
+                <input id="led-bright" type="range" min="5" max="100" value="25">
+              </div>
+            </div>
+            <button id="btn-led-apply" class="btn btn-primary">Aplicar LED</button>
+          </div>
+
+          <div class="card">
+            <h3>Atualização de Firmware (OTA A/B)</h3>
+            <p class="muted">Selecione um arquivo <code>esp32cam.bin</code> compilado para ESP32-S3. Em caso de falha no boot, o rollback automático restaura a versão anterior.</p>
+            <div class="field">
+              <input id="ota-file" type="file" accept=".bin">
+            </div>
+            <div id="ota-progress-wrap" class="progress-wrap hidden">
+              <div class="progress-bar"><div id="ota-progress-bar" class="progress-fill"></div></div>
+              <span id="ota-progress-label" class="mono">0%</span>
+            </div>
+            <button id="btn-ota-upload" class="btn btn-primary">Enviar Firmware OTA</button>
+          </div>
+
+          <div class="card">
+            <h3>Backup, Dispositivo e Projeto</h3>
+            <div class="btn-grid">
+              <button id="btn-cfg-export" class="btn btn-secondary">Exportar Config (JSON)</button>
+              <label class="btn btn-secondary file-btn">
+                Importar Config
+                <input id="cfg-import-file" type="file" accept=".json" hidden>
+              </label>
+              <button id="btn-reboot" class="btn btn-secondary">Reiniciar Dispositivo</button>
+              <button id="btn-factory-reset" class="btn btn-danger">Restaurar de Fábrica</button>
+            </div>
+            <div class="project-meta">
+              <p><strong>ESP32CAM</strong> &bull; Versão <span id="about-version" class="mono">1.0.0</span></p>
+              <p class="muted">Hardware: ESP32-S3-WROOM N16R8 (16 MB Flash / 8 MB OPI PSRAM) + OV5640 5MP</p>
+              <a href="https://github.com/duillio/esp32cam" target="_blank" rel="noopener" class="link">github.com/duillio/esp32cam</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:16px">
+          <div class="card-header">
+            <h3>Logs do Sistema</h3>
+            <div class="btn-group">
+              <select id="log-level">
+                <option value="ALL">Todos</option>
+                <option value="INFO">INFO</option>
+                <option value="WARN">WARN</option>
+                <option value="ERROR">ERROR</option>
+                <option value="DEBUG">DEBUG</option>
+              </select>
+              <button id="btn-logs-refresh" class="btn btn-secondary btn-sm">Atualizar</button>
+            </div>
+          </div>
+          <pre id="logs-output" class="log-box">Carregando logs...</pre>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

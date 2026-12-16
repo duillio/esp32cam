@@ -1,0 +1,62 @@
+name: Release ESP32CAM Firmware
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  unit-tests:
+    name: Host Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -p "test_*.py" -v
+
+  build:
+    name: Compile Release Firmware
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:v6.0.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ESP32-S3 Firmware
+        run: |
+          idf.py set-target esp32s3
+          idf.py build
+          idf.py size
+      - name: Generate Release Binaries, Merged Image & Checksums
+        run: |
+          python3 scripts/generate_release_artifacts.py build release_assets "${GITHUB_REF_NAME}" release_assets/manifest.json
+      - name: Upload Release Assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: release_assets/
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: release_assets
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release_assets/*.bin
+            release_assets/SHA256SUMS.txt
+            release_assets/manifest.json
+          generate_release_notes: true

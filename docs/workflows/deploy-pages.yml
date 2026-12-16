@@ -1,0 +1,52 @@
+name: Deploy WebFlash to GitHub Pages
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ "v*" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build-pages:
+    name: Build Firmware & Assemble WebFlash Site
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:v6.0.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ESP32-S3 Firmware
+        run: |
+          idf.py set-target esp32s3
+          idf.py build
+      - name: Assemble GitHub Pages Artifact
+        run: |
+          VERSION="${GITHUB_REF_NAME}"
+          if [[ "$VERSION" != v* ]]; then VERSION="v1.0.0"; fi
+          mkdir -p _site/firmware
+          cp installer/index.html _site/index.html
+          python3 scripts/generate_release_artifacts.py build _site/firmware "${VERSION}" _site/manifest.json
+          ls -la _site _site/firmware
+      - name: Upload Pages Artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build-pages
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
