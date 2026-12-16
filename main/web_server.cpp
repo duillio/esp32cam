@@ -157,6 +157,7 @@ static esp_err_t mjpeg_stream_handler(httpd_req_t *req) {
         if (dt_us > 0) {
             CameraManager::record_stream_frame(dt_us);
         }
+        vTaskDelay(pdMS_TO_TICKS(5));
     }
 
     CameraManager::stream_client_exit();

@@ -97,6 +97,9 @@ std::string get_capabilities_json();
 // Captures a frame and analyzes D0..D7 GPIO integrity (stuck pins, pin-to-pin shorts, JPEG header)
 std::string run_diagnostics_json();
 
+// Triggers OV5640 autofocus cycle (if supported by module)
+esp_err_t trigger_autofocus();
+
 esp_err_t factory_reset();
 
 } // namespace CameraManager

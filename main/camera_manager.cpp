@@ -5,6 +5,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "esp_camera_af.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_psram.h"
@@ -31,13 +32,13 @@ static std::vector<ResolutionInfo> s_resolutions;
 
 static CameraSettings default_settings() {
     CameraSettings c = {};
-    c.framesize       = FRAMESIZE_VGA;    // 640x480 for rock-solid streaming stability
+    c.framesize       = FRAMESIZE_SVGA;   // 800x600 crisp default streaming
     c.photo_framesize = FRAMESIZE_UXGA;   // 1600x1200 default photo (up to QSXGA 5MP available)
-    c.quality         = 12;
+    c.quality         = 10;               // Higher JPEG quality (lower = sharper)
     c.brightness      = 0;
     c.contrast        = 0;
     c.saturation      = 0;
-    c.sharpness       = 0;
+    c.sharpness       = 1;
     c.special_effect  = 0;
     c.wb_mode         = 0;
     c.awb             = true;
@@ -118,12 +119,26 @@ static void apply_to_sensor_unlocked(const CameraSettings &c) {
     if (s->set_whitebal)       s->set_whitebal(s, c.awb ? 1 : 0);
     if (s->set_awb_gain)       s->set_awb_gain(s, c.awb_gain ? 1 : 0);
     if (s->set_wb_mode)        s->set_wb_mode(s, c.wb_mode);
+
+    // Exposure: only write manual aec_value when AEC is disabled (prevents OV5640 AE fight/washout)
     if (s->set_exposure_ctrl)  s->set_exposure_ctrl(s, c.aec ? 1 : 0);
     if (s->set_aec2)           s->set_aec2(s, c.aec2 ? 1 : 0);
     if (s->set_ae_level)       s->set_ae_level(s, c.ae_level);
-    if (s->set_aec_value)      s->set_aec_value(s, c.aec_value);
+    if (!c.aec && s->set_aec_value) {
+        s->set_aec_value(s, c.aec_value);
+    }
+
+    // Gain: only write manual agc_gain when AGC is disabled; cap gain ceiling to curb noise
     if (s->set_gain_ctrl)      s->set_gain_ctrl(s, c.agc ? 1 : 0);
-    if (s->set_agc_gain)       s->set_agc_gain(s, c.agc_gain);
+    if (s->set_gainceiling)    s->set_gainceiling(s, GAINCEILING_8X);
+    if (!c.agc && s->set_agc_gain) {
+        s->set_agc_gain(s, c.agc_gain);
+    }
+
+    // OV5640 image pipeline enhancements: gamma, denoise, downsize, lens & pixel correction
+    if (s->set_raw_gma)        s->set_raw_gma(s, 1);
+    if (s->set_dcw)            s->set_dcw(s, 1);
+    if (s->set_denoise)        s->set_denoise(s, 4);
     if (s->set_bpc)            s->set_bpc(s, c.bpc ? 1 : 0);
     if (s->set_wpc)            s->set_wpc(s, c.wpc ? 1 : 0);
     if (s->set_lenc)           s->set_lenc(s, c.lenc ? 1 : 0);
@@ -207,8 +222,21 @@ static esp_err_t init_hardware_unlocked() {
 
     build_resolution_table(s->id.PID);
 
-    // Apply user/default settings (which sets active streaming framesize to VGA)
+    // Apply user/default settings (which sets active streaming framesize)
     apply_to_sensor_unlocked(s_cfg);
+
+    // Initialize OV5640 hardware Auto-Focus (VCM) if supported by this camera module
+    if (esp_camera_af_is_supported(s)) {
+        esp_camera_af_config_t af_cfg = {};
+        af_cfg.mode = ESP_CAMERA_AF_MODE_AUTO;
+        af_cfg.timeout_ms = 2500;
+        if (esp_camera_af_init(s, &af_cfg) == ESP_OK) {
+            esp_camera_af_trigger(s);
+            ESP_LOGI(TAG, "OV5640 Auto-Focus (VCM) initialized and triggered");
+        } else {
+            ESP_LOGW(TAG, "OV5640 Auto-Focus init skipped/unsupported by lens module");
+        }
+    }
 
     // Warm-up capture test
     camera_fb_t *fb = esp_camera_fb_get();
@@ -400,10 +428,12 @@ esp_err_t capture_photo_jpeg(uint8_t **out_buf, size_t *out_len, framesize_t *ov
     if (s && target_fs != s_cfg.framesize && s->set_framesize) {
         if (s->set_framesize(s, target_fs) == 0) {
             switched = true;
-            // Drop 1 warm-up frame so AEC/AWB and JPEG buffer adapt to new resolution
-            camera_fb_t *warm = esp_camera_fb_get();
-            if (warm) esp_camera_fb_return(warm);
-            vTaskDelay(pdMS_TO_TICKS(40));
+            // Drop 3 warm-up frames so OV5640 AEC/AWB and JPEG buffer settle cleanly
+            for (int w = 0; w < 3; ++w) {
+                camera_fb_t *warm = esp_camera_fb_get();
+                if (warm) esp_camera_fb_return(warm);
+                vTaskDelay(pdMS_TO_TICKS(50));
+            }
         }
     }
 
@@ -729,6 +759,19 @@ std::string run_diagnostics_json() {
     if (raw) cJSON_free(raw);
     cJSON_Delete(root);
     return out;
+}
+
+esp_err_t trigger_autofocus() {
+    if (!s_stats.initialized || !s_mutex) return ESP_ERR_INVALID_STATE;
+    if (xSemaphoreTake(s_mutex, pdMS_TO_TICKS(1500)) != pdTRUE) return ESP_ERR_TIMEOUT;
+    sensor_t *s = esp_camera_sensor_get();
+    esp_err_t err = ESP_ERR_NOT_SUPPORTED;
+    if (s && esp_camera_af_is_supported(s)) {
+        err = esp_camera_af_trigger(s);
+        ESP_LOGI(TAG, "Autofocus trigger result: %s", esp_err_to_name(err));
+    }
+    xSemaphoreGive(s_mutex);
+    return err;
 }
 
 esp_err_t factory_reset() {

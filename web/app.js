@@ -203,6 +203,14 @@
 
   $('btn-capture-photo').onclick = capturePhoto;
   $('btn-gallery-capture').onclick = capturePhoto;
+  $('btn-autofocus').onclick = async () => {
+    try {
+      const r = await api('/api/camera/autofocus', { method: 'POST' });
+      toast(r.message || 'Autofoco acionado', r.ok ? 'ok' : 'err');
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  };
 
   // --------------------------------------------------------------------------
   // Camera Settings & Capabilities

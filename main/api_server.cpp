@@ -493,6 +493,17 @@ static esp_err_t get_api_camera_diagnostics(httpd_req_t *req) {
 // ----------------------------------------------------------------------------
 // Wi-Fi Endpoints
 // ----------------------------------------------------------------------------
+static esp_err_t post_api_camera_autofocus(httpd_req_t *req) {
+    SecurityManager::AuthResult auth;
+    if (!require_auth(req, auth, true)) return ESP_OK;
+    esp_err_t err = CameraManager::trigger_autofocus();
+    cJSON *resp = cJSON_CreateObject();
+    cJSON_AddBoolToObject(resp, "ok", err == ESP_OK);
+    cJSON_AddStringToObject(resp, "message",
+        err == ESP_OK ? "Autofoco acionado" : "Modulo de lente sem suporte a autofoco VCM");
+    return send_json(req, err == ESP_OK ? "200 OK" : "200 OK", resp);
+}
+
 static esp_err_t get_api_wifi_scan(httpd_req_t *req) {
     SecurityManager::AuthResult auth;
     if (!require_auth(req, auth, false)) return ESP_OK;
@@ -918,6 +929,7 @@ void register_endpoints(httpd_handle_t server) {
         {"/api/camera",              HTTP_PATCH,  patch_api_camera,            nullptr},
         {"/api/camera/capabilities", HTTP_GET,    get_api_camera_capabilities, nullptr},
         {"/api/camera/diagnostics",  HTTP_GET,    get_api_camera_diagnostics,  nullptr},
+        {"/api/camera/autofocus",    HTTP_POST,   post_api_camera_autofocus,   nullptr},
         {"/api/wifi/scan",           HTTP_GET,    get_api_wifi_scan,           nullptr},
         {"/api/wifi/config",         HTTP_POST,   post_api_wifi_config,        nullptr},
         {"/api/gallery",             HTTP_GET,    get_api_gallery,             nullptr},

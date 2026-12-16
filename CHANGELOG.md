@@ -2,6 +2,13 @@
 
 Todas as mudanças notáveis do projeto **ESP32CAM** serão documentadas neste arquivo.
 
+## [v1.0.4] — 2026-12-16
+
+### Melhorado
+- **Qualidade de imagem OV5640:** corrigida sobrescrita de registradores de exposição/ganho manual quando AEC/AGC estão ativos (eliminando estourado e tom magenta), ativados `raw_gma`, `dcw`, `denoise=4` e limite `GAINCEILING_8X`.
+- **Autofoco (VCM) nativo da OV5640:** inicialização automática de autofoco no boot + botão **Focar (AF)** na barra de vídeo (`POST /api/camera/autofocus`).
+- Descarte de 3 frames de aquecimento ao trocar resolução em `/capture` para estabilização de exposição/AWB.
+
 ## [v1.0.3] — 2026-12-16
 
 ### Adicionado
