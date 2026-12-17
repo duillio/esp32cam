@@ -1,4 +1,5 @@
 34bb686c02d8cf2591f8475df3deca816c3fa724b00ea6b417ffa5a942fd974f  bootloader.bin
+b46de2bdfecdd096b3d3a8cbc5c933b8714908ed416d1eb36d1d18aefd480255  esp32cam-tft-smile-v1.0.0.bin
 81650bc3ede989382b35a6a8281a29fbc79deeff1f3bd7a3c72300ee3bab2902  esp32cam-v1.1.2-standard-merged.bin
 59efb7166dc389495b7ad293047462ca400cc26739cbdc240c7d01f1326693f0  esp32cam-v1.1.2-standard-ota.bin
 b80301ea7abfed848917fff89695beb752d3fb86226ee9b898d4e76435e669db  esp32cam-v1.1.2-tft-merged.bin

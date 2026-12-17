@@ -1,0 +1,16 @@
+{
+  "name": "TFT Smile Test v1.0.0",
+  "version": "v1.0.0",
+  "new_install_prompt_erase": false,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        {
+          "path": "firmware/esp32cam-tft-smile-v1.0.0.bin",
+          "offset": 0
+        }
+      ]
+    }
+  ]
+}

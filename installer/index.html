@@ -82,6 +82,16 @@
             <li>Ideal para uso sem display físico</li>
           </ul>
         </div>
+
+        <div class="variant-card" id="card-tft-smile" data-manifest="./manifest-tft-smile-v1.0.0.json">
+          <h3>TFT Smile Test v1.0.0 <span class="badge" style="background:rgba(245,158,11,0.18);color:#fcd34d">Diagnóstico TFT</span></h3>
+          <p class="muted" style="margin:4px 0 6px;font-size:12.5px">Firmware de diagnóstico para testar o display TFT SPI 2,4" ST7789, exibindo um emoji amarelo e a data atual definida na compilação.</p>
+          <ul>
+            <li>Somente driver <code>esp_lcd</code> ST7789 (320×240 horizontal, 20 MHz)</li>
+            <li>Sem câmera, Wi-Fi, Bluetooth, microSD, web server ou OTA</li>
+            <li>Quadro estático sem flicker + diagnóstico serial 115200 bps</li>
+          </ul>
+        </div>
       </div>
 
       <div class="flash-actions">
@@ -90,10 +100,11 @@
           <span slot="unsupported" class="warn-box">Use Google Chrome ou Microsoft Edge em desktop (Web Serial).</span>
         </esp-web-install-button>
 
-        <a class="btn" href="./firmware/esp32cam-v1.1.0-tft-merged.bin" download>TFT Merged (.bin)</a>
-        <a class="btn" href="./firmware/esp32cam-v1.1.0-tft-ota.bin" download>TFT OTA (.bin)</a>
-        <a class="btn" href="./firmware/esp32cam-v1.1.0-standard-merged.bin" download>Standard Merged (.bin)</a>
-        <a class="btn" href="./firmware/esp32cam-v1.1.0-standard-ota.bin" download>Standard OTA (.bin)</a>
+        <a class="btn" href="./firmware/esp32cam-v1.1.2-tft-merged.bin" download>TFT Merged (.bin)</a>
+        <a class="btn" href="./firmware/esp32cam-v1.1.2-tft-ota.bin" download>TFT OTA (.bin)</a>
+        <a class="btn" href="./firmware/esp32cam-v1.1.2-standard-merged.bin" download>Standard Merged (.bin)</a>
+        <a class="btn" href="./firmware/esp32cam-v1.1.2-standard-ota.bin" download>Standard OTA (.bin)</a>
+        <a class="btn" href="./firmware/esp32cam-tft-smile-v1.0.0.bin" download>TFT Smile Test v1.0.0 (.bin)</a>
         <a class="btn" href="./firmware/SHA256SUMS.txt" target="_blank">SHA-256</a>
         <a class="btn" href="https://github.com/duillio/esp32cam" target="_blank">GitHub</a>
       </div>
@@ -125,6 +136,12 @@
       <table>
         <thead><tr><th>Versão</th><th>Data</th><th>Destaques</th><th>Recuperação</th></tr></thead>
         <tbody>
+          <tr>
+            <td><code>TFT Smile Test v1.0.0</code></td>
+            <td>2026-12-17</td>
+            <td>Firmware independente e ultraleve de diagnóstico do display TFT SPI 2,4" ST7789 (320×240 horizontal, 20 MHz): fundo preto, emoji sorridente amarelo centralizado (~150×150 px), data fixa <code>17/12/2026</code> e log serial 115200 bps.</td>
+            <td><a href="./firmware/esp32cam-tft-smile-v1.0.0.bin" download style="color:#93c5fd">Download .bin</a></td>
+          </tr>
           <tr>
             <td><code>v1.1.0</code></td>
             <td>2026-12-16</td>
