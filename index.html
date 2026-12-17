@@ -92,6 +92,16 @@
             <li>Quadro estático sem flicker + diagnóstico serial 115200 bps</li>
           </ul>
         </div>
+
+        <div class="variant-card" id="card-xiaozhi" data-manifest="./manifest-xiaozhi-v1.0.0.json">
+          <h3>XiaoZhi AI Robot v1.0.0 <span class="badge" style="background:rgba(16,185,129,0.2);color:#6ee7b7">IA Voz + Visão</span></h3>
+          <p class="muted" style="margin:4px 0 6px;font-size:12.5px">Assistente de IA gratuito (XiaoZhi) em <strong>PT-BR</strong> com Wake Word <strong>"Jarvis"</strong>, display TFT 2,4", microfone INMP441, áudio MAX98357A e câmera OV5640.</p>
+          <ul>
+            <li>I2S Full-Duplex: <code>BCLK=1, WS=2, DIN=38, SD=39</code> (GPIO 14 livre)</li>
+            <li>Display ST7789 320×240 (LVGL) + Câmera OV5640 (visão IA)</li>
+            <li>Hotspot de setup Wi-Fi <code>Xiaozhi-XXXX</code> (<code>192.168.4.1</code>)</li>
+          </ul>
+        </div>
       </div>
 
       <div class="flash-actions">
@@ -136,6 +146,12 @@
       <table>
         <thead><tr><th>Versão</th><th>Data</th><th>Destaques</th><th>Recuperação</th></tr></thead>
         <tbody>
+          <tr>
+            <td><code>XiaoZhi AI Robot v1.0.0</code></td>
+            <td>2026-12-17</td>
+            <td>Assistente de IA gratuito XiaoZhi (v2.5.2) adaptado para ESP32-S3 N16R8 + OV5640 + ST7789 320×240 + INMP441 (`GPIO 39`) + MAX98357A (`GPIO 38`), interface PT-BR e Wake Word <code>"Jarvis"</code>.</td>
+            <td><a href="./manifest-xiaozhi-v1.0.0.json" target="_blank" style="color:#93c5fd">Manifesto WebFlash</a></td>
+          </tr>
           <tr>
             <td><code>TFT Smile Test v1.0.0</code></td>
             <td>2026-12-17</td>
